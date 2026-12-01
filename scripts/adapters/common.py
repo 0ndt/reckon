@@ -7,11 +7,19 @@ work. Definitions are in the claude_code module docstring and in
 references/calibration.md.
 """
 
+import os
 from datetime import datetime
 
 WAIT_THRESHOLD_S = 120
 IDLE_THRESHOLD_S = 600
+REPLAY_FOLDER_PREFIX = "reckon-replay-"   # replay.py --estimator runs its guessing call in such a folder
 ESTIMATE_NEAR_S = 300   # agent activity this close before an estimate means it was made there
+
+
+def replay_folder(path):
+    """True for the temporary folder replay.py's guessing call ran in: that
+    session is estimating work, not doing it, and must not count as a request."""
+    return bool(path) and os.path.basename(os.path.normpath(path)).startswith(REPLAY_FOLDER_PREFIX)
 
 
 class Trace:

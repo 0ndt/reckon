@@ -28,6 +28,7 @@ Usage:
   python3 report.py --history FILE        # another history.jsonl
 """
 import argparse
+import datetime
 import html
 import json
 import math
@@ -40,26 +41,52 @@ sys.path.insert(0, HERE)
 import reckon  # noqa: E402
 
 MIN_N = 5
+
+
+def _d(it, key):
+    v = it.get(key)
+    return v if isinstance(v, dict) else {}
+
+
+def _label(value, default="unknown"):
+    if value is None or value == "" or isinstance(value, (dict, list)):
+        return default
+    return " ".join(str(value).split())       # one line
+
+
+def _agent(it):
+    src = _d(it, "actual").get("source")
+    return _label(it.get("agent") or (src if src not in (None, "manual") else None))
+
+
 GROUPS = {
-    "agent": lambda it: it.get("agent") or (it.get("actual") or {}).get("source") or "unknown",
-    "model": lambda it: (it.get("actual") or {}).get("model") or (it.get("estimate") or {}).get("model") or "unknown",
-    "provider": lambda it: (it.get("actual") or {}).get("provider") or "unknown",
-    "type": lambda it: it.get("type") or "unknown",
-    "repo": lambda it: it.get("repo") or "unknown",
-    "branch": lambda it: (it.get("actual") or {}).get("branch") or "unknown",
-    "skill_version": lambda it: it.get("skill_version") or "before 0.4.1",
-    "method": lambda it: (it.get("estimate") or {}).get("method") or "unknown",
-    "month": lambda it: (it.get("date") or "")[:7] or "unknown",
+    "agent": _agent,
+    "model": lambda it: _label(_d(it, "actual").get("model") or _d(it, "estimate").get("model")),
+    "provider": lambda it: _label(_d(it, "actual").get("provider")),
+    "type": lambda it: _label(it.get("type")),
+    "repo": lambda it: _label(it.get("repo")),
+    "branch": lambda it: _label(_d(it, "actual").get("branch")),
+    "skill_version": lambda it: _label(it.get("skill_version"), "before 0.4.1"),
+    "method": lambda it: _label(_d(it, "estimate").get("method")),
+    "month": lambda it: _label(str(it.get("date") or "")[:7]),
 }
 
 
+def _pos(value):
+    x = reckon._num(value)
+    return x if math.isfinite(x) and x > 0 else 0.0
+
+
 def usable(items, since=None):
+    """Finished items with a usable P50 <= P90 and actual, as (item, actual, p50, p90)."""
     out = []
     for it in items:
-        e, a = it.get("estimate") or {}, it.get("actual") or {}
-        p50, p90, act = reckon._num(e.get("a_p50")), reckon._num(e.get("a_p90")), reckon._num(a.get("agent_min"))
-        if p50 > 0 and p90 > 0 and act > 0 and (not since or (it.get("date") or "") >= since):
-            out.append(it)
+        if not isinstance(it, dict):
+            continue
+        e, a = _d(it, "estimate"), _d(it, "actual")
+        p50, p90, act = _pos(e.get("a_p50")), _pos(e.get("a_p90")), _pos(a.get("agent_min"))
+        if p50 and p90 >= p50 and act and (not since or str(it.get("date") or "") >= since):
+            out.append((it, act, p50, p90))
     return out
 
 
@@ -69,42 +96,58 @@ def _median(values):
     return None if not n else (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2)
 
 
-def _ci(values, stat, rounds=1000, seed=7):
+def _boot(values, stat, rounds=1000, seed=7):
     rnd = random.Random(seed)
     boots = sorted(stat([rnd.choice(values) for _ in values]) for _ in range(rounds))
     return [boots[int(0.025 * rounds)], boots[int(0.975 * rounds) - 1]]
 
 
-def score(items):
-    rows = [(reckon._num(it["actual"]["agent_min"]), reckon._num(it["estimate"]["a_p50"]),
-             reckon._num(it["estimate"]["a_p90"])) for it in items]
-    out = {"n": len(rows), "actual_median_min": round(_median([a for a, _, _ in rows]), 1)}
-    tokens = [reckon._num(it["actual"].get("tokens")) for it in items if reckon._num(it["actual"].get("tokens")) > 0]
-    cost = [reckon._num(it["actual"].get("cost_usd")) for it in items if it["actual"].get("cost_usd") is not None]
+def _wilson(hits, n, z=1.96):
+    """95% interval for a share; unlike a bootstrap it is not [1, 1] at 5 of 5."""
+    p = hits / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return [max(0.0, centre - half), min(1.0, centre + half)]
+
+
+def score(rows):
+    """rows: [(item, actual, p50, p90)]"""
+    n = len(rows)
+    out = {"n": n, "actual_median_min": round(_median([a for _, a, _, _ in rows]), 1)}
+    tokens = [_pos(_d(it, "actual").get("tokens")) for it, *_ in rows]
+    tokens = [t for t in tokens if t]
+    cost = [reckon._num(_d(it, "actual").get("cost_usd")) for it, *_ in rows
+            if _d(it, "actual").get("cost_usd") is not None]
+    cost = [c for c in cost if math.isfinite(c) and c >= 0]
     if tokens:
-        out["tokens_median"] = int(_median(tokens))
+        out["tokens_n"], out["tokens_median"] = len(tokens), int(_median(tokens))
     if cost and any(cost):
-        out["cost_usd_total"] = round(sum(cost), 2)
-    if len(rows) < MIN_N:
+        out["cost_n"], out["cost_usd_median"] = len(cost), round(_median(cost), 4)
+    if n < MIN_N:
         out["note"] = f"fewer than {MIN_N} items: not scored"
         return out
-    ape = [abs(p50 - a) / a for a, p50, _ in rows]
-    below90 = [1.0 if a <= p90 else 0.0 for a, _, p90 in rows]
+    ape = [abs(p50 - a) / a for _, a, p50, _ in rows]
+    logs = [math.log(a / p50) for _, a, p50, _ in rows]
+    geo = lambda v: math.exp(sum(v) / len(v))
+    h50 = sum(a <= p50 for _, a, p50, _ in rows)
+    h90 = sum(a <= p90 for _, a, _, p90 in rows)
     out.update({
         "mdape": round(_median(ape), 3),
-        "mdape_ci": [round(x, 3) for x in _ci(ape, _median)],
-        "actual_over_p50": round(math.exp(sum(math.log(a / p50) for a, p50, _ in rows) / len(rows)), 2),
-        "at_or_below_p50": round(sum(a <= p50 for a, p50, _ in rows) / len(rows), 3),
-        "at_or_below_p90": round(sum(below90) / len(rows), 3),
-        "at_or_below_p90_ci": [round(x, 3) for x in _ci(below90, lambda v: sum(v) / len(v))],
+        "mdape_ci": [round(x, 3) for x in _boot(ape, _median)],
+        "actual_over_p50": round(geo(logs), 2),
+        "actual_over_p50_ci": [round(x, 2) for x in _boot(logs, geo)],
+        "at_or_below_p50": round(h50 / n, 3),
+        "at_or_below_p50_ci": [round(x, 3) for x in _wilson(h50, n)],
+        "at_or_below_p90": round(h90 / n, 3),
+        "at_or_below_p90_ci": [round(x, 3) for x in _wilson(h90, n)],
     })
     return out
 
 
-def grouped(items, key):
+def grouped(rows, key):
     groups = {}
-    for it in items:
-        groups.setdefault(GROUPS[key](it), []).append(it)
+    for row in rows:
+        groups.setdefault(GROUPS[key](row[0]), []).append(row)
     return {name: score(g) for name, g in sorted(groups.items(), key=lambda kv: -len(kv[1]))}
 
 
@@ -112,8 +155,8 @@ def compare(items):
     """Agents side by side inside each task type that more than one agent did."""
     out = {}
     by_type = {}
-    for it in items:
-        by_type.setdefault(GROUPS["type"](it), []).append(it)
+    for row in items:
+        by_type.setdefault(GROUPS["type"](row[0]), []).append(row)
     for t, its in by_type.items():
         agents = grouped(its, "agent")
         if len(agents) > 1:
@@ -125,19 +168,28 @@ def _pct(x):
     return "-" if x is None else f"{100 * x:.0f}%"
 
 
+def _ci(s, key, fmt):
+    lo, hi = s[key + "_ci"]
+    return f"{fmt(s[key])} ({fmt(lo)}-{fmt(hi)})"
+
+
+def _cell(text):
+    return str(text).replace("|", "/")
+
+
 def _row(name, s):
+    cost = " ".join(x for x in (
+        f"{s['tokens_median']:,} tokens (n={s['tokens_n']})" if "tokens_median" in s else "",
+        f"${s['cost_usd_median']} (n={s['cost_n']})" if "cost_usd_median" in s else "") if x)
     if "mdape" not in s:
-        return [name, str(s["n"]), f"{s['actual_median_min']:g}", "-", "-", "-", "-", s.get("note", "")]
-    return [name, str(s["n"]), f"{s['actual_median_min']:g}",
-            f"{_pct(s['mdape'])} ({_pct(s['mdape_ci'][0])}-{_pct(s['mdape_ci'][1])})",
-            f"{s['actual_over_p50']:.2f}", _pct(s["at_or_below_p50"]),
-            f"{_pct(s['at_or_below_p90'])} ({_pct(s['at_or_below_p90_ci'][0])}-{_pct(s['at_or_below_p90_ci'][1])})",
-            " ".join(x for x in (f"{s['tokens_median']:,} tokens" if "tokens_median" in s else "",
-                                 f"${s['cost_usd_total']}" if "cost_usd_total" in s else "") if x)]
+        return [_cell(name), str(s["n"]), f"{s['actual_median_min']:g}", "-", "-", "-", "-", cost or s.get("note", "")]
+    ratio = lambda x: f"{x:.2f}"
+    return [_cell(name), str(s["n"]), f"{s['actual_median_min']:g}", _ci(s, "mdape", _pct),
+            _ci(s, "actual_over_p50", ratio), _ci(s, "at_or_below_p50", _pct), _ci(s, "at_or_below_p90", _pct), cost]
 
 
-HEAD = ["Group", "n", "Actual min (median)", "Error of P50 (MdAPE, 95% CI)", "Actual / P50", "<= P50",
-        "<= P90 (95% CI)", "Work cost"]
+HEAD = ["Group", "n", "Actual min (median)", "Error of P50 vs actual (MdAPE)", "Actual / P50", "<= P50",
+        "<= P90", "Work cost per item (median)"]
 
 
 def tables(res):
@@ -158,8 +210,10 @@ def markdown(res):
         lines += [f"## {title}", "", "| " + " | ".join(HEAD) + " |", "|" + "---|" * len(HEAD)]
         lines += ["| " + " | ".join(r) + " |" for r in rows]
         lines.append("")
-    lines += [f"Groups with fewer than {MIN_N} items are not scored. Agents get different work, so compare",
-              "speed only inside one task type (`--compare`)."]
+    lines += ["Brackets: 95% intervals (bootstrap for the error and the ratio, Wilson for shares).",
+              f"Groups with fewer than {MIN_N} items are not scored. Agents get different work, so compare",
+              "speed only inside one task type (`--compare`). Token counts include cached context the agent",
+              "re-read, which agents count differently, so compare tokens within one agent."]
     return "\n".join(lines) + "\n"
 
 
@@ -182,6 +236,9 @@ def html_page(res):
 
 def build(items, by, since=None, with_compare=False, history=""):
     items = usable(items, since)
+    home = os.path.expanduser("~")
+    if history.startswith(home):
+        history = "~" + history[len(home):]
     res = {"history": history, "since": since, "n": len(items), "overall": score(items) if items else {"n": 0},
            "by": {key: grouped(items, key) for key in by}}
     if with_compare:
@@ -202,9 +259,26 @@ def main(argv=None):
     bad = [k for k in by if k not in GROUPS]
     if bad:
         sys.exit(f"unknown group {', '.join(bad)}; choose from {', '.join(GROUPS)}")
+    if args.since:
+        try:
+            datetime.date.fromisoformat(args.since)
+        except ValueError:
+            sys.exit(f"--since wants a date like 2026-12-01, got {args.since!r}")
     if args.history:
-        with open(args.history, encoding="utf-8") as fh:
-            items = [json.loads(l) for l in fh if l.strip()]
+        items, bad = [], 0
+        try:
+            with open(args.history, encoding="utf-8") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    try:
+                        items.append(json.loads(line))
+                    except ValueError:
+                        bad += 1
+        except OSError as exc:
+            sys.exit(f"cannot read {args.history}: {exc}")
+        if bad:
+            reckon.warn(f"{args.history}: skipped {bad} line(s) that are not valid JSON")
         where = args.history
     else:
         items, where = reckon.load_history(quiet=True), reckon.history_path()

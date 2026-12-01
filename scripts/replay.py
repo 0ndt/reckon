@@ -20,7 +20,9 @@ under <store>/replay/.
 Privacy: the request text (first message of each request, and the message
 before it as context) is sent to the model through your own `claude` CLI
 (or `opencode` / `codex` with --estimator), the same way your normal agent
-sessions are. Use --list to see exactly what
+sessions are. The claude call runs without tools; opencode and codex calls
+run in an empty temporary folder and are told to use none (codex also
+read-only), but they keep their tools. Use --list to see exactly what
 would be sent, or --prompt-only / --guesses to use another agent.
 
 Usage:
@@ -48,7 +50,8 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reckon  # noqa: E402
-from adapters import ADAPTERS  # noqa: E402
+from adapters import ADAPTERS
+from adapters.common import REPLAY_FOLDER_PREFIX  # noqa: E402
 
 DEFAULT_N = 12
 MAX_N = 30
@@ -60,6 +63,9 @@ TEXT_LIMIT = 600
 CONTEXT_LIMIT = 300
 ACTIVE_S = 600          # a request whose session changed this recently may still be running
 RECENT_SKIPPED = 0
+AGENT_TIMEOUT_S = 900
+AGENT_NOTE = ("Do not use any tools, do not open files and do not run commands: answer from the "
+              "request text below only.")
 
 INSTRUCTIONS = """You are replaying the reckon skill above on requests that were already done.
 For each request below, do step 1 of Quick mode only: your gut guess of how many
@@ -189,44 +195,58 @@ def ask_claude(reqs, model, claude_bin):
 def ask_agent(estimator, reqs, model, binary):
     """One batched call through OpenCode or Codex CLI. Returns (guesses, cost).
 
-    The call runs in a new empty temporary folder, so it cannot read your
-    repository and its own session never counts as one of your project's
-    requests. Tokens and dollars are read back from that session's log with
-    reckon's own adapter, when the agent records them."""
-    work = tempfile.mkdtemp(prefix="reckon-replay-")
-    prompt = system_prompt() + "\n\n---\n\n" + build_prompt(reqs)
-    if estimator == "opencode":
-        cmd = [binary or "opencode", "run", prompt] + (["--model", model] if model else [])
-    else:
-        out_file = os.path.join(work, "answer.txt")
-        cmd = [binary or "codex", "exec", "-s", "read-only", "--skip-git-repo-check", "-C", work,
-               "-o", out_file, prompt] + (["-m", model] if model else [])
-    t0 = time.time()
+    The call runs in a new empty temporary folder (removed afterwards) and is
+    told to answer from the text only. Unlike the claude path, these CLIs keep
+    their tools: Codex runs with a read-only sandbox, OpenCode with its usual
+    permissions, so an agent that ignores the instruction could still read
+    files outside that folder. The call's own session is kept by the agent,
+    but reckon skips sessions started in a reckon-replay-* folder. Tokens and
+    dollars are read back from that session's log with reckon's adapters."""
+    work = tempfile.mkdtemp(prefix=REPLAY_FOLDER_PREFIX)
     try:
-        # PWD too: OpenCode takes the session folder from it, not from the process cwd
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900, cwd=work,
-                              stdin=subprocess.DEVNULL, env=dict(os.environ, PWD=work))
-    except FileNotFoundError:
-        sys.exit(f"'{cmd[0]}' not found. Install {estimator}, or pass --estimator-bin.")
-    sec = time.time() - t0
-    text = proc.stdout
-    if estimator == "codex" and os.path.exists(os.path.join(work, "answer.txt")):
-        with open(os.path.join(work, "answer.txt"), encoding="utf-8") as fh:
-            text = fh.read()
-    if proc.returncode != 0 and not parse_guesses(text):
-        sys.exit(f"{estimator} failed (exit {proc.returncode}):\n" + (proc.stderr or proc.stdout)[-800:])
-    cost = {"calls": 1, "seconds": round(sec, 1), "tokens": None, "usd": None,
-            "model": model or f"{estimator} default"}
-    ad = ADAPTERS.get(estimator)
-    paths = reckon._try(ad.list_sessions, work) if ad else None
-    if paths:
-        m = reckon._try(ad.measure, paths[0])
-        if m:
-            cost["tokens"] = m.get("tokens")
-            cost["usd"] = m.get("cost_usd") or None
-            cost["model"] = m.get("model") or cost["model"]
-    shutil.rmtree(work, ignore_errors=True)
-    return parse_guesses(text), cost
+        prompt = system_prompt() + "\n\n" + AGENT_NOTE + "\n\n---\n\n" + build_prompt(reqs)
+        out_file = os.path.join(work, "answer.txt")
+        if estimator == "opencode":
+            cmd, stdin = [binary or "opencode", "run", prompt] + (["--model", model] if model else []), None
+        else:   # the prompt goes on stdin ("-"), away from argument-length limits
+            cmd = [binary or "codex", "exec", "-s", "read-only", "--skip-git-repo-check", "-C", work,
+                   "-o", out_file] + (["-m", model] if model else []) + ["-"]
+            stdin = prompt
+        t0 = time.time()
+        try:
+            # PWD too: OpenCode takes the session folder from it, not from the process cwd
+            proc = subprocess.run(cmd, input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=AGENT_TIMEOUT_S, cwd=work,
+                                  env=dict(os.environ, PWD=work))
+        except FileNotFoundError:
+            sys.exit(f"'{cmd[0]}' not found. Install {estimator}, or pass --estimator-bin.")
+        except subprocess.TimeoutExpired:
+            sys.exit(f"{estimator} gave no answer within {AGENT_TIMEOUT_S // 60} minutes")
+        except OSError as exc:
+            sys.exit(f"could not run {estimator}: {exc}")
+        sec = time.time() - t0
+        text = proc.stdout
+        if estimator == "codex" and os.path.exists(out_file):
+            with open(out_file, encoding="utf-8") as fh:
+                text = fh.read()
+        guesses = parse_guesses(text)
+        if proc.returncode != 0:
+            if not guesses:
+                sys.exit(f"{estimator} failed (exit {proc.returncode}):\n" + (proc.stderr or proc.stdout)[-800:])
+            reckon.warn(f"{estimator} exited with {proc.returncode} but answered; using its guesses")
+        cost = {"calls": 1, "seconds": round(sec, 1), "tokens": None, "usd": None,
+                "model": model or f"{estimator} default"}
+        ad = ADAPTERS.get(estimator)
+        for path in (reckon._try(ad.list_sessions, work) if ad else None) or []:
+            m = reckon._try(ad.measure, path)
+            if m:
+                cost["tokens"] = m.get("tokens")
+                cost["usd"] = m.get("cost_usd") or None
+                cost["model"] = m.get("model") or cost["model"]
+                break
+        return guesses, cost
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- scoring
