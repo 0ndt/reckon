@@ -13,6 +13,7 @@ script.
 
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -269,7 +270,7 @@ class PerRequestActual(Case):
         env = {"CLAUDE_CONFIG_DIR": os.path.join(FIXTURES, "claude-config")}
         cal, _ = self.json_cli("calibrate", "--guess", 20, "--model", "example-model-1")
         self.assertEqual((cal["guess"]["method"], cal["guess"]["n"]), ("calibrated", 12))
-        self.assertEqual((cal["a_p50"], cal["a_p90"]), (3.6, 9.8))
+        self.assertEqual((cal["a_p50"], cal["a_p90"]), (4.2, 8.0))
         out, _ = self.json_cli("actual", "fixture-fix-footer-typo", "--session", "f1x7ure0", "--any-project", env=env)
         self.assertAlmostEqual(out["actual_agent_min"], 1.0, places=1)
         whole, _ = self.json_cli("actual", "fixture-fix-footer-typo", "--session", "f1x7ure0", "--any-project",
@@ -319,19 +320,20 @@ class Precedence(Case):
     def test_precedence_table_in_the_docs_matches_the_code(self):
         with open(os.path.join(SKILL, "references", "calibration.md"), encoding="utf-8") as fh:
             text = fh.read()
-        rows = re.findall(r"^\| (none|any|cold|speed or ratio) +\| (none|any|cold|calibrated) +\| ([^|]+?) +\|$",
+        rows = re.findall(r"^\| (none|any|cold|speed or ratio) +\| (none|any|cold|early|calibrated) +\| ([^|]+?) +\|$",
                           text, re.M)
-        self.assertEqual(len(rows), 6, "precedence table not found in calibration.md")
+        self.assertEqual(len(rows), 8, "precedence table not found in calibration.md")
         mod = load_module()
         cal = {"cold": {"method": "cold"},
                "speed or ratio": {"method": "speed", "mpr50": 0.2, "mpr90": 0.4}}
         gcal = {"cold": {"method": "cold", "g50": 0.09, "g90": 0.45},
+                "early": {"method": "early", "n": 3, "g50": 0.12, "g90": 0.5},
                 "calibrated": {"method": "calibrated", "g50": 0.2, "g90": 0.5}}
         for r_state, g_state, used in rows:
             rounds = None if r_state == "none" else 40
             guess = None if g_state == "none" else 30
             for rs in (["cold", "speed or ratio"] if r_state in ("none", "any") else [r_state]):
-                for gs in (["cold", "calibrated"] if g_state in ("none", "any") else [g_state]):
+                for gs in (["cold", "early", "calibrated"] if g_state in ("none", "any") else [g_state]):
                     _range, method = mod.combine(rounds, guess, dict(cal[rs], guess=gcal[gs]))
                     expect = {"guess": "guess", "rounds": "rounds", "geometric mean of the two": "rounds+guess"}[used]
                     self.assertTrue(method == expect or method.startswith(expect + " "),
@@ -358,7 +360,7 @@ class DocsMatchTheScript(Case):
             done.append(line)
         self.write_history(done)
         cal, _ = self.json_cli("calibrate", "--guess", 20)
-        self.assertEqual((cal["guess"]["method"], cal["guess"]["n"], cal["guess"]["g50"]), ("calibrated", 8, 0.1402))
+        self.assertEqual((cal["guess"]["method"], cal["guess"]["n"], cal["guess"]["g50"]), ("calibrated", 8, 0.175))
 
     def test_schema_examples_in_calibration_md_are_what_the_script_computes(self):
         quick, full = self.json_lines(os.path.join("references", "calibration.md"))
@@ -416,7 +418,7 @@ class Windows(Case):
         history += [guess_item(100 + n, 10, 2.0) for n in range(40)]    # recent, g = 0.2
         self.write_history(history)
         out, _ = self.json_cli("calibrate", "--guess", 10)
-        self.assertEqual((out["guess"]["n"], out["guess"]["g50"], out["guess"]["g90"]), (40, 0.186, 0.3038))
+        self.assertEqual((out["guess"]["n"], out["guess"]["g50"], out["guess"]["g90"]), (40, 0.2, 0.2))
 
     def test_same_model_scope_counts_only_items_the_method_can_use(self):
         history = [guess_item(n, 20, 4.0, model="model-a") for n in range(10)]
@@ -431,7 +433,7 @@ class Windows(Case):
         history += [guess_item(100 + n, 10, 1.0, model="model-b") for n in range(8)]
         self.write_history(history)
         out, _ = self.json_cli("calibrate", "--guess", 10, "--model", "model-b")
-        self.assertEqual((out["guess"]["n"], out["guess"]["g50"], out["guess"].get("model")), (8, 0.0965, "model-b"))
+        self.assertEqual((out["guess"]["n"], out["guess"]["g50"], out["guess"].get("model")), (8, 0.1, "model-b"))
         mixed, _ = self.json_cli("calibrate", "--guess", 10)
         self.assertEqual(mixed["guess"]["n"], 18)
 
@@ -619,48 +621,105 @@ class Privacy(Case):
 # ---------------------------------------------------------------- 7. degenerate ranges
 
 class DegenerateRange(Case):
-    def test_identical_ratios_keep_the_prior_spread(self):
+    def test_identical_ratios_do_not_print_a_zero_width_range(self):
         self.write_history([guess_item(n, 10, 1.0) for n in range(8)])     # every g = 0.1
         out, _ = self.json_cli("record", "--title", "Narrow", "--type", "bugfix", "--guess-min", 20)
-        # centre pulled toward 0.1, spread only from the prior's 4 items: still a real range
-        self.assertEqual((out["a_p50"], out["a_p90"], out["confidence"]), (1.9, 5.1, "MEDIUM"))
-        self.assertNotIn("note", out)
+        self.assertEqual(out["a_p50"], 2.0)
+        self.assertGreater(out["a_p90"], out["a_p50"])
+        self.assertEqual(out["confidence"], "LOW")
+        self.assertIn("P90", out["note"])
+        self.assertEqual(self.item(out["id"])["estimate"]["confidence"], "LOW")
 
     def test_a_real_spread_is_left_alone(self):
         self.write_history([guess_item(n, 10, 1.0 + n * 0.2) for n in range(8)])
         out, _ = self.json_cli("record", "--title", "Wide", "--type", "bugfix", "--guess-min", 20)
-        self.assertEqual((out["a_p50"], out["a_p90"], out["confidence"]), (2.7, 7.4, "MEDIUM"))
+        self.assertEqual((out["a_p50"], out["a_p90"], out["confidence"]), (3.4, 4.8, "MEDIUM"))
         self.assertNotIn("note", out)
 
 
-class Blend(Case):
-    """From the first finished item the cold prior is blended with history (0.5.0)."""
+# ---------------------------------------------------------------- 7b. early calibration (0.5.0)
 
-    def test_empty_history_is_the_cold_prior(self):
+def early_reference(gs, w=4.0):
+    """The calibration.md formula, written out independently of reckon.py."""
+    m0, s0 = math.log(0.09), math.log(5) / 1.2816
+    ls = [min(max(math.log(g), m0 - math.log(30)), m0 + math.log(30)) for g in gs]
+    k = len(ls)
+    m = sum(ls) / k
+    mu = (w * m0 + k * m) / (w + k)
+    var = (w * s0 ** 2 + sum((x - m) ** 2 for x in ls) + w * k / (w + k) * (m - m0) ** 2) / (w + k)
+    s = math.sqrt(var * (1 + 1 / (w + k)))
+    return math.exp(mu), math.exp(mu + 1.2816 * s)
+
+
+class EarlyCalibration(Case):
+    """1-7 finished items: the cold prior blended with history; from 8 on, history alone."""
+
+    def guesses(self, ratios, model="model-a"):
+        return [guess_item(n, 10, 10 * r, model=model) for n, r in enumerate(ratios)]
+
+    def test_empty_history_is_cold(self):
         out, _ = self.json_cli("calibrate", "--guess", 20)
-        self.assertEqual((out["guess"]["method"], out["guess"]["g50"], out["guess"]["g90"]), ("cold", 0.09, 0.45))
+        self.assertEqual((out["guess"]["method"], out["guess"]["g50"], out["guess"]["g90"], out["basis"]),
+                         ("cold", 0.09, 0.45, "cold start, low confidence"))
 
-    def test_one_item_moves_the_centre_a_fifth_of_the_way_in_log_space(self):
-        self.write_history([guess_item(0, 10, 9.0)])                       # g = 0.9, 10x the prior
-        out, _ = self.json_cli("record", "--title", "One", "--type", "bugfix", "--guess-min", 10)
-        self.assertEqual(self.item(out["id"])["estimate"]["method"], "guess calibrated")
-        self.assertAlmostEqual(out["a_p50"] / 10, 0.09 * 10 ** 0.2, places=2)
-        self.assertEqual(out["confidence"], "LOW")                       # stays LOW below 8 items
-
-    def test_history_takes_over_as_items_accumulate(self):
-        g50 = []
-        for k in (1, 4, 8, 40):
-            self.write_history([guess_item(n, 10, 3.0) for n in range(k)])  # g = 0.3
+    def test_one_to_seven_items_follow_the_documented_formula(self):
+        for ratios in ([0.9], [0.09], [0.3, 0.1, 0.2], [0.05, 0.5, 0.1, 0.2, 0.15, 0.3, 0.08]):
+            self.write_history(self.guesses(ratios))
             out, _ = self.json_cli("calibrate", "--guess", 10)
-            g50.append(out["guess"]["g50"])
-        self.assertEqual(g50, sorted(g50))
-        self.assertTrue(0.09 < g50[0] and g50[-1] < 0.3 and g50[-1] > 0.26)   # prior is 4 of 44 items
+            g50, g90 = early_reference(ratios)
+            self.assertEqual(out["guess"]["method"], "early")
+            self.assertAlmostEqual(out["guess"]["g50"], g50, places=3)
+            self.assertAlmostEqual(out["guess"]["g90"], g90, places=3)
 
-    def test_confidence_is_medium_from_8_items(self):
-        for k, conf in ((7, "LOW"), (8, "MEDIUM")):
-            self.write_history([guess_item(n, 10, 1.0 + n * 0.2) for n in range(k)])
-            out, _ = self.json_cli("record", "--title", f"k{k}", "--type", "bugfix", "--guess-min", 10)
-            self.assertEqual(out["confidence"], conf)
+    def test_one_item_moves_the_centre_a_fifth_of_the_way(self):
+        self.write_history(self.guesses([0.9]))                       # 10x the prior centre
+        out, _ = self.json_cli("calibrate", "--guess", 10)
+        self.assertAlmostEqual(out["guess"]["g50"], 0.09 * 10 ** 0.2, places=3)
+
+    def test_an_item_that_contradicts_the_prior_widens_the_range(self):
+        spread = {}
+        for r in (0.09, 0.9):
+            self.write_history(self.guesses([r]))
+            out, _ = self.json_cli("calibrate", "--guess", 10)
+            spread[r] = out["guess"]["g90"] / out["guess"]["g50"]
+        self.assertGreater(spread[0.9], spread[0.09])
+
+    def test_one_bad_measurement_is_clamped(self):
+        self.write_history(self.guesses([0.09] * 6 + [0.00001]))
+        out, _ = self.json_cli("calibrate", "--guess", 10)
+        self.assertAlmostEqual(out["guess"]["g50"], early_reference([0.09] * 6 + [0.09 / 30])[0], places=4)
+
+    def test_eight_items_switch_to_history_alone(self):
+        ratios = [0.1, 0.2, 0.3, 0.15, 0.25, 0.12, 0.18, 0.22]
+        self.write_history(self.guesses(ratios[:7]))
+        early, _ = self.json_cli("record", "--title", "Seven", "--type", "bugfix", "--guess-min", 10)
+        self.assertEqual((early["method"], early["confidence"], early["basis"]),
+                         ("guess early", "LOW", "early calibration on 7 past tasks, low confidence"))
+        self.write_history(self.guesses(ratios))
+        out, _ = self.json_cli("record", "--title", "Eight", "--type", "bugfix", "--guess-min", 10)
+        self.assertEqual((out["method"], out["confidence"], out["basis"]),
+                         ("guess calibrated", "MEDIUM", "calibrated on 8 past tasks"))
+        cal, _ = self.json_cli("calibrate", "--guess", 10)
+        mod = load_module()
+        self.assertEqual((cal["guess"]["g50"], cal["guess"]["g90"]),
+                         (round(mod.quantile(ratios, 0.5), 4), round(mod.quantile(ratios, 0.9), 4)))
+        self.assertNotIn("prior_weight", cal["guess"])
+
+    def test_early_guess_does_not_change_a_calibrated_rounds_estimate(self):
+        rounds_items = [measured_item(n, 2.0 + 0.1 * (n % 3), 10) for n in range(12)]
+        self.write_history(rounds_items)
+        before, _ = self.json_cli("calibrate", "--type", "feature", "--rounds", 10, "--guess", 20)
+        self.write_history(rounds_items + self.guesses([0.9]))
+        after, _ = self.json_cli("calibrate", "--type", "feature", "--rounds", 10, "--guess", 20)
+        self.assertEqual(after["guess"]["method"], "early")
+        self.assertEqual((after["used"], after["a_p50"], after["a_p90"], after["used_confidence"]),
+                         (before["used"], before["a_p50"], before["a_p90"], before["used_confidence"]))
+
+    def test_model_scope_below_8_same_model_items_uses_all_models(self):
+        self.write_history(self.guesses([0.2] * 40) + self.guesses([0.03] * 7, model="model-b"))
+        out, _ = self.json_cli("calibrate", "--guess", 10, "--model", "model-b")
+        self.assertEqual((out["guess"]["method"], out["guess"]["n"]), ("calibrated", 40))
+        self.assertNotIn("model", out["guess"])
 
 
 # ---------------------------------------------------------------- 8. wait correction

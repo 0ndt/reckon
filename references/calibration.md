@@ -58,29 +58,37 @@ guess window, because they are not in it.
 
 ## Quick mode: rescaling the gut guess
 
-With no finished items in the guess window, use the cold values
-`g50 = 0.09` and `g90 = 0.45`, confidence LOW.
+With at least 8 items in the guess window:
 
-From the first item on, blend the cold values with history in log space;
-the cold values count as `w = 4` items. With `k` items and `l_i = ln g_i`:
+```
+A_p50 = N x g50        g50 = median of g
+A_p90 = N x g90        g90 = 90th percentile of g
+```
+
+With no items, use the cold values `g50 = 0.09` and `g90 = 0.45`,
+confidence LOW.
+
+With 1 to 7 items (**early calibration**, method `guess early`,
+confidence LOW), the script blends the cold values with them in log
+space, the cold values counting as `w = 4` items. With `k` items and
+`l_i = ln g_i`, each clamped to within `ln 30` of `m0`:
 
 ```
 m0 = ln 0.09           s0 = ln(0.45 / 0.09) / 1.2816      (cold centre and spread)
 m  = mean of l_i
 mu = (w x m0 + k x m) / (w + k)
-v  = (w x s0^2 + sum of (l_i - m)^2) / (w + k)
+v  = (w x s0^2 + sum of (l_i - m)^2 + w x k / (w + k) x (m - m0)^2) / (w + k)
 s  = sqrt(v x (1 + 1 / (w + k)))
 g50 = e^mu             g90 = e^(mu + 1.2816 x s)
-A_p50 = N x g50        A_p90 = N x g90
 ```
 
-Confidence is LOW below 8 items and MEDIUM from 8. One item already
-moves the centre a fifth of the way (in log space) toward what it
-measured; at 40 items the cold values weigh 4 of 44. On the drift-study
-learning curve (benchmark.md, "0.5.0") this beat the 0.4.x rule (cold
-until 8 items, then the median and 90th percentile of g) at 1-7 items,
-matched its median error from 8 items on, and kept 89-90% of actuals at or
-below P90 where the 0.4.x rule kept 83-87%.
+One item moves the centre a fifth of the way (in log space) toward what
+it measured; an item far from the cold centre also widens the range. By
+hand, keep the cold values until 8 items instead. On the drift-study
+learning curve (benchmark.md, "0.5.0") early calibration lowered the
+median error at 1-7 items in every scenario tried, most for a user whose
+speed differs from the cold values (a 3x faster user: 174% instead of
+347% at 1-3 items). From 8 items the numbers are the same as before.
 
 With this skill loaded, agents guessed about 11x their measured
 minutes. The values are provisional, from one team's history on one
@@ -92,11 +100,11 @@ harness:
 - With the 0.3.1 text, Claude Sonnet gave a 66% median error and Claude
   Haiku 86% (estimates still about 1.5x too high), with 96-97% of actuals
   at or below P90.
-- Expect a cold P50 to be off by up to 1.7x after a change of skill text
-  or model. With the same text and model, ten sessions over six days
-  moved the guess level by at most 1.08x (Sonnet) and 1.11x (Haiku)
-  (benchmark.md, "0.5.0"). Your own history takes over gradually from the
-  first finished item.
+- Expect a cold P50 to be off by up to 1.7x after a new skill version or
+  model. With the same text and model, ten sessions over six days moved
+  the guess level by at most 1.08x (Sonnet) and 1.11x (Haiku)
+  (benchmark.md, "0.5.0"). Your own history replaces these values after
+  8 finished items, and is blended in from the first.
 
 The method only works if the guess is made the same way every time: the
 agent's plain answer for its own minutes, without reading code and without
@@ -134,7 +142,9 @@ Use the first state that applies to the rounds windows:
 
 Full mode records both the rounds and the gut guess. "Calibrated" for
 rounds means the ratio or the speed state above; for the guess it means 8
-items in the guess window. The benchmark's cold rescaled guess beat cold
+items in the guess window. An early-calibrated guess (1-7 items) is
+still mostly the cold values, so it never changes a calibrated rounds
+estimate. The benchmark's cold rescaled guess beat cold
 rounds by a wide margin (66-86% against 178% median error), so at cold start
 the guess is the estimate and the rounds are shown as a cross-check only.
 
@@ -143,13 +153,15 @@ the guess is the estimate and the rounds are shown as a cross-check only.
 | none           | any        | guess                     |
 | any            | none       | rounds                    |
 | cold           | cold       | guess                     |
+| cold           | early      | guess                     |
 | cold           | calibrated | guess                     |
 | speed or ratio | cold       | rounds                    |
+| speed or ratio | early      | rounds                    |
 | speed or ratio | calibrated | geometric mean of the two |
 
 The geometric mean is `sqrt(a x b)`, for P50 and for P90. The script
 prints which row applied as `method` (`record`) or `used` (`calibrate`):
-`guess cold`, `guess calibrated`, `rounds cold`, `rounds speed`,
+`guess cold`, `guess early`, `guess calibrated`, `rounds cold`, `rounds speed`,
 `rounds calibrated` or `rounds+guess`. Report what it prints; do not
 replace it with a hand calculation from another row.
 
@@ -196,8 +208,8 @@ B or C; mention it as a calendar note.
 | Level | When |
 |---|---|
 | HIGH | rounds ratio from at least 10 items of the same type with `r90 / r50 <= 2` (reported from rounds, or rounds combined with a calibrated guess) |
-| MEDIUM | quick mode with a calibrated guess (8 or more items in the guess window); rounds ratio from fewer same-type items or from all types; measured speed |
-| LOW | cold start or a guess blended from fewer than 8 items; a guess made for a different agent; a range that was too narrow (see above); numbers entered by hand without a stated confidence; or the task is vague (risk note R6) |
+| MEDIUM | quick mode with a calibrated guess (8 or more items); rounds ratio from fewer same-type items or from all types; measured speed |
+| LOW | cold start; early calibration (a guess with 1-7 items); a guess made for a different agent; a range that was too narrow (see above); numbers entered by hand without a stated confidence; or the task is vague (risk note R6) |
 
 Quick mode never reports HIGH: the guess window is not split by task
 type.

@@ -90,7 +90,8 @@ comes out over 2 hours.
      when the script prints it.
 3. **Report** only the rescaled range, in one or two lines: "About 2-9
    minutes of agent time (P50-P90, cold start, low confidence)." or
-   "... (calibrated on 23 past tasks)". Add "Needs about 5 minutes of your
+   "... (calibrated on 23 past tasks)": use the `basis` that `record`
+   prints. Add "Needs about 5 minutes of your
    review" or a wait only when the task cannot finish without it.
 4. **If P90 is over 2 hours**, switch to full mode for this task.
 5. **Record the actual** as the last tool call of the turn that did the
@@ -110,14 +111,13 @@ by hand:
 - `g` = actual minutes / guess for each finished item that has a guess.
   The window rule is in
   [references/calibration.md](references/calibration.md) ("The window").
-  With no finished items use the cold values: `A_p50 = N x 0.09`,
-  `A_p90 = N x 0.45`, confidence LOW. They are provisional, from one
-  team's history: a change of skill text or model moved the guess level
-  by up to 1.7x; between sessions with the same text and model it moved
-  about 1.1x.
-- From the first finished item, blend them with history: the formula is
-  in [references/calibration.md](references/calibration.md) ("Quick
-  mode"). Confidence stays LOW below 8 items.
+  With 8 or more items in the window: `A_p50 = N x median(g)`,
+  `A_p90 = N x 90th percentile of g`.
+- Otherwise use the cold values: `A_p50 = N x 0.09`, `A_p90 = N x 0.45`,
+  confidence LOW. They are provisional, from one team's history: a new
+  skill version or model moved the guess level by up to 1.7x (sessions
+  with the same text and model: about 1.1x). The script also blends them
+  with your first 1-7 items; by hand, keep them until 8.
 - Append one line to `.reckon/history.jsonl` (`ts` is the UTC time of the
   estimate):
 

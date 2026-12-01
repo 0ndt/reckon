@@ -73,7 +73,7 @@ The letters spell out the method:
 | **R** | Realistic | estimates in agent units, not human timelines |
 | **E** | Estimates | agent time is always a P50/P90 range with a confidence level |
 | **C** | Calibrated | scales by the ratio of actual to estimated time on past tasks |
-| **K** | Known | uses measured history once there is some; with no finished tasks it falls back to a provisional prior from one team's benchmark and blends that prior with your own outcomes from the first task on, marked LOW until 8 tasks |
+| **K** | Known | uses measured history once there is some; before 8 finished tasks it leans on a provisional prior from one team's benchmark, blended with whatever outcomes of yours exist, marked LOW |
 | **O** | Outcomes | records what each task really took, automatically when it can |
 | **N** | Not man-days | never answers in man-days, man-hours or story points; work that people will do is out of scope |
 
@@ -129,8 +129,8 @@ Method: guess cold · Confidence: LOW · Split proposed: 3 pieces · Top risk: p
    those are. Agent guesses are consistently several times too high, so a
    measured ratio fixes most of the error. Cold start uses 0.09 and 0.45:
    a provisional prior from one team and two Claude models that can be
-   off by up to 1.7x, blended with your own history from the first
-   finished task (the prior counts as 4 tasks). A
+   off by up to 1.7x, blended with your first 1-7 tasks and replaced by
+   your own history after 8. A
    backlog is the same thing N times: one guess per item, recorded in one
    `record --batch` call.
 2. **Full mode when structure matters:** a quick P90 over 2 hours; a
@@ -225,8 +225,9 @@ What this means:
   better (66-86% vs 178%), and an estimate costs about half.
 - **Cold start is fragile.** The same 0.3.0 text guessed 19% higher in
   the afternoon than in the morning, and the 0.3.1 text made Haiku guess
-  1.6x higher. Treat a cold estimate as a rough range until 8 tasks are
-  recorded.
+  1.6x higher. Treat a cold or early-calibrated estimate as a rough range
+  until 8 tasks are recorded. With the same text and model, sessions
+  moved it only about 1.1x (0.5.0 drift study).
 - **Cost against the 5% target:** batched, an estimate is under 0.5% of
   the work's tokens. One quick estimate run on its own in a fresh session
   cost a median 13% of the work's time and 15% of its tokens, because the
@@ -364,20 +365,23 @@ MIT. Version 0.5.0.
 
 ## Changelog
 
-**0.5.0** (drift study and blended calibration)
+**0.5.0** (drift study and early calibration)
 
-- The gut-guess calibration no longer waits for 8 finished items: from the
-  first one the cold prior 0.09 / 0.45 is blended with history in log
-  space, the prior counting as 4 items. On the drift-study learning curve
-  it beat 0.4.x at 1-7 items (median error 63% against 71% when the prior
-  fits, 163% against 321% when the user is 3x faster) and raised P90
-  coverage from 8 items on from 83-87% to 89-90%. Confidence stays LOW
-  below 8 items.
+- Early calibration: with 1-7 finished items the cold prior 0.09 / 0.45 is
+  blended with them in log space (prior worth 4 items, contradicting
+  items widen the range, outliers clamped) instead of being used
+  unchanged until 8. Method `guess early`, confidence LOW, and `record`
+  prints a `basis` to quote ("early calibration on 3 past tasks, low
+  confidence"). From 8 items nothing changes. On the drift-study learning
+  curve it lowered the median error at 1-7 items in every scenario, most
+  for a user 3x faster than the prior (174% instead of 347% at 1-3
+  items); chosen on the Haiku runs, confirmed on the Sonnet runs.
+- An early-calibrated guess never changes a calibrated rounds estimate.
 - Drift study: ten sessions over six days with the frozen 0.4.1 text moved
   the guess level by at most 1.08x (Sonnet) and 1.11x (Haiku); cold P90
-  coverage 95-98% in every session. The 1.7x warning now applies to a
-  change of skill text or model, not to day-to-day drift.
-- `replay.py` shows calibrated numbers from 2 requests on.
+  coverage 95-98% in every session. The 1.7x warning now refers to a new
+  skill version or model.
+- `replay.py` shows early-calibrated numbers below 9 requests.
 
 **0.4.1**
 

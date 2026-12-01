@@ -7,7 +7,8 @@ shows, side by side with how long each request really took:
 
   - the agent's raw answer ("how many minutes will this take you?"),
   - reckon at cold start (no history of yours),
-  - reckon once calibrated on your history (leave-one-out over the sample),
+  - reckon calibrated on your history (leave-one-out over the sample;
+    early calibration below 9 requests),
 
 plus what the estimating itself cost: wall time, tokens and dollars, total
 and per request, and as a share of the work it sized.
@@ -290,7 +291,7 @@ def report(rows, cost, project, hide_text=False):
     n = len(rows)
     raw = summary(rows, lambda r: (r["guess"], None))
     cold = summary(rows, lambda r: r["cold"])
-    calibrated = all(r["cal_used"] == "guess calibrated" for r in rows)
+    calibrated = n >= 2 and all(r["cal_used"] in ("guess calibrated", "guess early") for r in rows)
     cal = summary(rows, lambda r: r["cal"]) if calibrated else None
     work_min = sum(r["agent_min"] for r in rows)
     work_tok = sum(r["work_tokens"] for r in rows)
@@ -313,7 +314,7 @@ def report(rows, cost, project, hide_text=False):
               f"{cold['at_or_below_p50_pct']}% | {cold['at_or_below_p90_pct']}% |",
               (f"| reckon, calibrated | {cal['median_error_pct']}% | {cal['actual_over_p50']} | "
                f"{cal['at_or_below_p50_pct']}% | {cal['at_or_below_p90_pct']}% |" if cal else
-               "| reckon, calibrated | n/a: needs at least 2 requests (-n) | | | |"), ""]
+               "| reckon, calibrated | n/a | | | |"), ""]
     lines += ["**Cost of estimating** (" + cost.get("model", "?") + "):", ""]
     sec, tok, usd = cost.get("seconds"), cost.get("tokens"), cost.get("usd")
     lines.append("| | Total | Per request | Share of the work it sized |")
@@ -333,13 +334,15 @@ def report(rows, cost, project, hide_text=False):
               "  the repository or the conversation, so live guesses can differ.",
               "- Calibrated = leave-one-out: each request is scaled by the other "
               f"{n - 1} requests' actual/guess ratios,",
-              "  blended with the cold prior as reckon does from the first finished item (the prior",
-              f"  counts as {reckon.GUESS_PRIOR_WEIGHT} items, so with few requests it still leans on the cold prior).",
+              ("  as reckon does once your history has 8 or more finished items." if n - 1 >= reckon.MIN_ALL_ITEMS else
+               "  as reckon does with 1-7 finished items: early calibration, the cold prior blended in"),
+              (None if n - 1 >= reckon.MIN_ALL_ITEMS else
+               f"  as {reckon.GUESS_PRIOR_WEIGHT} extra items (references/calibration.md)."),
               "  With few requests the numbers move a lot from one sample to the next.",
               "- Actual = measured from the transcript, from the request until the next message you sent.",
               "- This replay writes nothing to history.jsonl. To calibrate for real, record estimates",
               "  and actuals as SKILL.md describes."]
-    return "\n".join(lines) + "\n", {"raw": raw, "cold": cold, "calibrated": cal, "cost": cost,
+    return "\n".join(l for l in lines if l is not None) + "\n", {"raw": raw, "cold": cold, "calibrated": cal, "cost": cost,
                                      "work_agent_min": round(work_min, 1), "work_tokens": work_tok}
 
 

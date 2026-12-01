@@ -52,10 +52,12 @@ MIN_MODEL_ITEMS = 8     # use only same-model items once the window holds this m
 COLD_GUESS_R50 = 0.09
 COLD_GUESS_R90 = 0.45
 COLD_GUESS_SPREAD = COLD_GUESS_R90 / COLD_GUESS_R50
-# From the first finished item the cold prior is blended with history in log
-# space, the prior counting as GUESS_PRIOR_WEIGHT items (centre and spread).
-# Tuned on the drift-study learning curve (benchmark.md, 0.5.0).
+# Early calibration: with 1 to MIN_ALL_ITEMS - 1 finished items the cold prior
+# is blended with history in log space, the prior counting as
+# GUESS_PRIOR_WEIGHT items; from MIN_ALL_ITEMS on, history alone (median and
+# 90th percentile). Chosen on the drift-study learning curve (benchmark.md, 0.5.0).
 GUESS_PRIOR_WEIGHT = 4
+GUESS_CLAMP = math.log(30)   # one item's log ratio counts at most 30x from the prior centre
 Z90 = 1.2816            # standard normal 90th percentile
 
 TYPES = ("bugfix", "feature", "refactor", "migration", "ui", "integration", "infra", "docs", "research", "ops")
@@ -398,34 +400,44 @@ def calibration(items, task_type=None, model=None):
         # so a median of per-item ratios collapses to 0
         out["c_ratio"] = round(sum(_num(i["actual"]["wait_min"]) for i in c_pairs) / est_c, 2)
 
-    # guess: ratio of actual minutes to the gut guess, blended with the cold prior
+    # guess: ratio of actual minutes to the gut guess
     g_items, g_model = window(done, lambda i: _num(_est(i).get("guess_min")) > 0, model)
-    if g_items:
-        logs = [math.log(i["actual"]["agent_min"] / i["estimate"]["guess_min"]) for i in g_items]
-        g50, g90 = blend_guess(logs)
-        out["guess"] = {"method": "calibrated", "n": len(g_items), "g50": round(g50, 4), "g90": round(g90, 4),
+    g = [i["actual"]["agent_min"] / i["estimate"]["guess_min"] for i in g_items]
+    if len(g_items) >= MIN_ALL_ITEMS:
+        g50, g90 = quantile(g, 0.5), quantile(g, 0.9)
+        out["guess"] = {"method": "calibrated", "n": len(g_items), "g50": round(g50, 4), "g90": round(g90, 4)}
+        if g90 <= g50:
+            out["guess"]["narrow"] = True
+    elif g_items:
+        g50, g90 = blend_guess([math.log(x) for x in g])
+        out["guess"] = {"method": "early", "n": len(g_items), "g50": round(g50, 4), "g90": round(g90, 4),
                         "prior_weight": GUESS_PRIOR_WEIGHT}
-        if g_model:
-            out["guess"]["model"] = g_model
     else:
         out["guess"] = {"method": "cold", "n": 0, "g50": COLD_GUESS_R50, "g90": COLD_GUESS_R90}
+    if g_items and g_model:
+        out["guess"]["model"] = g_model
     return out
 
 
 def blend_guess(logs, w0=GUESS_PRIOR_WEIGHT):
-    """g50/g90 from the log ratios log(actual / guess) of finished items.
+    """g50/g90 for early calibration, from log ratios log(actual / guess).
 
-    The cold prior (centre log 0.09, spread log(0.45 / 0.09) between P50 and
-    P90) counts as w0 items: centre = weighted mean of the prior centre and
-    the item logs; variance = weighted mean of the prior variance and the
-    items' squared deviations, widened for the uncertainty of the centre."""
+    The cold prior (centre ln 0.09, spread ln(0.45 / 0.09) between P50 and
+    P90) counts as w0 items. Each log ratio is first clamped to within
+    GUESS_CLAMP of the prior centre. Centre: weighted mean of the prior
+    centre and the items. Variance: prior variance, the items' squared
+    deviations, and the gap between their mean and the prior centre (so an
+    item that contradicts the prior widens the range), widened again for
+    the uncertainty of the centre."""
     k = len(logs)
     m0, s0 = math.log(COLD_GUESS_R50), math.log(COLD_GUESS_SPREAD) / Z90
     if not k:
         return COLD_GUESS_R50, COLD_GUESS_R90
+    logs = [min(max(x, m0 - GUESS_CLAMP), m0 + GUESS_CLAMP) for x in logs]
     mean = sum(logs) / k
     mu = (w0 * m0 + k * mean) / (w0 + k)
-    var = (w0 * s0 ** 2 + sum((x - mean) ** 2 for x in logs)) / (w0 + k)
+    ss = sum((x - mean) ** 2 for x in logs) + w0 * k / (w0 + k) * (mean - m0) ** 2
+    var = (w0 * s0 ** 2 + ss) / (w0 + k)
     sigma = math.sqrt(var * (1 + 1 / (w0 + k)))
     return math.exp(mu), math.exp(mu + Z90 * sigma)
 
@@ -466,18 +478,20 @@ def combine(rounds, guess, cal):
       none            any          guess
       any             none         rounds
       cold            cold         guess (cold)
+      cold            early        guess (early)
       cold            calibrated   guess (calibrated)
       speed or ratio  cold         rounds
+      speed or ratio  early        rounds
       speed or ratio  calibrated   geometric mean of the two
     """
-    g_cal = (cal.get("guess") or {}).get("method") == "calibrated"
+    g_state = (cal.get("guess") or {}).get("method", "cold")
     r_cal = cal.get("method", "cold") != "cold"
     r = apply(rounds, cal) if rounds else None
     g = apply_guess(guess, cal) if guess else None
-    if r and g and r_cal and g_cal:
+    if r and g and r_cal and g_state == "calibrated":
         return (round(math.sqrt(r[0] * g[0]), 1), round(math.sqrt(r[1] * g[1]), 1)), "rounds+guess"
     if g and not (r and r_cal):
-        return g, "guess " + ("calibrated" if g_cal else "cold")
+        return g, "guess " + g_state
     return r, "rounds " + cal.get("method", "cold")
 
 
@@ -487,12 +501,26 @@ def confidence_of(method, cal):
     narrow = (uses_rounds and cal.get("narrow")) or (uses_guess and (cal.get("guess") or {}).get("narrow"))
     if narrow:
         return "LOW", NARROW_NOTE
-    if method == "guess cold":
+    if method in ("guess cold", "guess early"):
         return "LOW", None
     if method == "guess calibrated":
-        # a blend leaning on the prior stays LOW until 8 items
-        return ("MEDIUM" if (cal.get("guess") or {}).get("n", 0) >= MIN_ALL_ITEMS else "LOW"), None
+        return "MEDIUM", None
     return cal.get("confidence", "LOW"), None
+
+
+def basis_of(method, cal):
+    """The words to put after the range when reporting it (output-template.md)."""
+    g_n = (cal.get("guess") or {}).get("n", 0)
+    tasks = lambda n: f"{n} past task" + ("" if n == 1 else "s")
+    if method in ("guess cold", "rounds cold"):
+        return "cold start, low confidence"
+    if method == "guess early":
+        return f"early calibration on {tasks(g_n)}, low confidence"
+    if method == "guess calibrated":
+        return f"calibrated on {tasks(g_n)}"
+    if method.startswith("rounds"):
+        return f"calibrated on {tasks(cal.get('n', 0))}"
+    return None
 
 
 # ---------------------------------------------------------------- profile
@@ -787,6 +815,9 @@ def build_item(spec, cal, taken, where=""):
         # the guess level moves with the skill text; keep which text made it
         item["skill_version"] = version
     shown = {"id": item_id, "a_p50": a_p50, "a_p90": a_p90, "method": method, "confidence": confidence}
+    basis = basis_of(method, cal)
+    if basis:
+        shown["basis"] = basis
     if b_min:
         shown["b_min"] = b_min
     if c_min:
@@ -1010,6 +1041,7 @@ def cmd_calibrate(args):
     if args.rounds or args.guess:
         (cal["a_p50"], cal["a_p90"]), cal["used"] = combine(args.rounds, args.guess, cal)
         cal["used_confidence"], note = confidence_of(cal["used"], cal)
+        cal["basis"] = basis_of(cal["used"], cal)
         if note:
             cal["note"] = note
     print(json.dumps(cal, indent=2))

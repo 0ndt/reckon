@@ -17,7 +17,7 @@ met.
 - 0.3.0: the rescaled gut guess as the default
 - 0.3.1: changes made after the benchmark
 - 0.3.1 re-run and the 0.3.2 cold prior
-- 0.5.0: drift study and blended calibration
+- 0.5.0: drift study and early calibration
 - Where the error comes from
 - What helped and what did not
 - Waits, human touches, splitting
@@ -264,10 +264,10 @@ only changes the cold prior.
 - **Not yet measured:** session-to-session variation with several runs on
   different days, which is the missing number in all of the above.
 
-## 0.5.0: drift study and blended calibration
+## 0.5.0: drift study and early calibration
 
 **Drift study.** The frozen 0.4.1 text guessed the 200 test requests in ten
-sessions (25 Nov evening, then 09:00 and 15:00 on 26-29 Nov, and 1 Dec),
+sessions (25 Nov evening, 09:00 and 15:00 on 26-29 Nov, 1 Dec 09:05),
 Claude Sonnet 5.5 and Claude Haiku 5.5, scored at the cold prior
 0.09 / 0.45:
 
@@ -276,33 +276,55 @@ Claude Sonnet 5.5 and Claude Haiku 5.5, scored at the cold prior
 | Sonnet | 0.024 | 1.08x | 57-69% | 0.82-0.89 | 95-97% |
 | Haiku | 0.032 | 1.11x | 74-85% | 0.64-0.71 | 96-98% |
 
-Session-to-session drift with the same text is small next to a change of
-text (Haiku 1.6x from 0.3.0 to 0.3.1). The 1.19x morning-to-afternoon
-difference seen for Sonnet on 25 Nov with the 0.3.0 text did not recur.
-No session had cold P90 coverage under 90%, so the cold prior keeps its
-spread.
+Same-text drift is small next to a change of text (Haiku 1.6x from 0.3.0
+to 0.3.1). The 1.19x morning-to-afternoon gap seen for Sonnet on 25 Nov
+with the 0.3.0 text did not recur. No session had cold P90 coverage under
+90%, so the cold spread stays.
 
-**Learning curve.** Each of the 20 sessions was replayed as a user
-starting with an empty history at every 5th request of the time-ordered
-test set; at position k the k earlier requests are history. Users of a
-different speed were simulated by scaling actuals by 1/3 and 3. Cells:
-median error / share at or below P50 / share at or below P90.
+**Learning curve.** Each of the 20 sessions was replayed as a user starting
+with an empty history at every request of the time-ordered test set (170
+start points); at position k the k earlier requests are history. The 0.4.1
+baseline runs the real 0.4.1 code. Other users: actuals x1/3 (3x faster),
+x3 (3x slower), and "wide" (log ratios stretched 1.5x around their
+median). Variants were compared on the 10 Haiku sessions and the chosen
+one checked on the 10 Sonnet sessions, where it also beat 0.4.1 at 1-7
+items in all four user types (x1: 60% and 61% against 64% and 65%) and
+matched it from 8. Pooled over all 20, cells are
+median error / at or below P50 / at or below P90, with the range of P90
+coverage over sessions:
 
-| Actuals | Method | k = 0 | k = 1-3 | k = 4-7 | k = 8-15 | k = 16-30 |
-|---|---|---|---|---|---|---|
-| x1 | 0.4.x (cold until 8) | 61% / 69% / 98% | 71% / 64% / 96% | 74% / 68% / 97% | 61% / 50% / 83% | 56% / 48% / 87% |
-| x1 | blend, prior = 4 items | 61% / 69% / 98% | 63% / 58% / 95% | 64% / 60% / 94% | 62% / 55% / 90% | 58% / 54% / 89% |
-| x1/3 | 0.4.x | 311% / 95% / 100% | 321% / 91% / 100% | 366% / 93% / 100% | 61% / 50% / 83% | 56% / 48% / 87% |
-| x1/3 | blend, 4 | 311% / 95% / 100% | 163% / 84% / 99% | 106% / 76% / 98% | 74% / 68% / 93% | 65% / 61% / 91% |
-| x3 | 0.4.x | 60% / 15% / 84% | 61% / 18% / 82% | 59% / 20% / 83% | 61% / 50% / 83% | 56% / 48% / 87% |
-| x3 | blend, 4 | 60% / 15% / 84% | 56% / 27% / 84% | 55% / 41% / 87% | 55% / 43% / 85% | 53% / 46% / 87% |
+| Users | Method | k = 0 | k = 1-3 | k = 4-7 | k >= 8 |
+|---|---|---|---|---|---|
+| x1 | 0.4.1 | 72 / 67 / 97 (95-99) | 72 / 67 / 97 | 73 / 67 / 97 | unchanged |
+| x1 | 0.5.0 | same | 65 / 61 / 96 (95-98) | 63 / 58 / 94 (91-97) | 60 / 49 / 85 (8-15), 56 / 48 / 88 (16-30) |
+| x1/3 | 0.4.1 | 344 / 92 / 100 | 347 / 92 / 100 | 350 / 91 / 100 | unchanged |
+| x1/3 | 0.5.0 | same | 174 / 85 / 100 | 95 / 76 / 99 | same as 0.4.1 |
+| x3 | 0.4.1 | 60 / 20 / 83 (79-89) | 60 / 20 / 83 | 60 / 20 / 82 | unchanged |
+| x3 | 0.5.0 | same | 57 / 30 / 88 (85-91) | 56 / 39 / 88 (85-90) | same as 0.4.1 |
+| wide | 0.4.1 | 88 / 61 / 90 | 88 / 61 / 90 | 89 / 62 / 90 | unchanged |
+| wide | 0.5.0 | same | 83 / 58 / 91 | 82 / 56 / 89 | same as 0.4.1 |
 
-A prior worth 2 items learned faster (x1/3, k = 1-3: 113%) but let P90
-coverage fall to 88% at x1; 8 items learned too slowly. A median instead
-of a mean of the logs made no consistent difference. Limits: one team's
-requests, two models, and the prior was fitted on this team, so the x1
-rows flatter it; the x1/3 and x3 rows show how fast it recovers when it
-does not fit.
+Sessions where 0.5.0 had a higher median error than 0.4.1 at 1-7 items:
+at most 5 of 20 (x3, k = 1-3); none at x1/3.
+
+Rejected variants (same data): blending from the first item onward with
+no switch at 8 (the first 0.5.0 draft) was 1-2 points worse at x1 and 9-13
+points worse at x1/3 from 8 items on, in every x1/3 session; shrinking the
+prior weight after 8 items did not fix x1/3; a prior worth 2 items learned
+faster at x1/3 (139% at k = 1-3 on Haiku) but was worse at x3.
+
+Acceptance criteria set before the work: k = 0 and k >= 8 not worse (met:
+identical); k = 1-7 better (met pooled in all four user types, not in every
+session); P90 coverage 80-95% in every session (met from 8 items, 82-90%;
+not at 0-7 items, where the cold spread gives 95-100% for this team and
+its faster users and 79-91% for 3x slower users; that is the cold prior,
+unchanged in 0.5.0).
+
+Limits: one team's 200 requests and two models; the cold prior was
+fitted after seeing this test set, which flatters the x1 rows; the scaled
+users differ only in level or spread, not in drift within their history
+or a change of model; the 20 sessions share the same actuals and nearly
+the same guesses, so they are not 20 independent samples.
 
 ## Where the error comes from
 
@@ -367,7 +389,7 @@ evidence before applying a risk; 0.3.1 turns the multipliers into notes.
 | 20 | 52% | 46% | 88% |
 | 40 | 51% | 48% | 86% |
 
-Calibration pays off after 8 finished tasks. (0.4.x rule; since 0.5.0 the prior is blended in from the first task, see "0.5.0".)
+Calibration pays off after 8 finished tasks.
 
 **Same check on history only (no test data, items 11-160, rolling):**
 - 0.1.0: MdAPE 73%, actual/P50 0.57.

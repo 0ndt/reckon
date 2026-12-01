@@ -5,7 +5,7 @@
 One or two lines in the conversation; no file beyond the history line.
 
 ```markdown
-About <A_p50>-<A_p90> of agent time (P50-P90, <calibrated on n past tasks | cold start, low confidence>).
+About <A_p50>-<A_p90> of agent time (P50-P90, <calibrated on n past tasks | early calibration on n past tasks, low confidence | cold start, low confidence>).
 <Only if needed:> Needs about <B> of your time (<what>), and a wait of about <C> (<what>).
 ```
 
@@ -22,7 +22,7 @@ or `calibrate` printed, and "Basis" names the method it printed.
 ```markdown
 ## Estimate: <task title>
 
-Method: <guess cold | guess calibrated (n=<n>) | rounds speed | rounds calibrated (n=<n>, <scope>) | rounds+guess> · Read level: <Light | Standard | Deep> · Confidence: <LOW | MEDIUM | HIGH>
+Method: <guess cold | guess early (n=<n>) | guess calibrated (n=<n>) | rounds speed | rounds calibrated (n=<n>, <scope>) | rounds+guess> · Read level: <Light | Standard | Deep> · Confidence: <LOW | MEDIUM | HIGH>
 
 | # | Module | Type | Size | Rounds | Risk note |
 |---|--------|------|------|--------|-----------|
