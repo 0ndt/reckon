@@ -94,7 +94,7 @@ def select(project, n, any_project=False, agent="claude-code"):
     for path in paths:
         sid = ad.session_name(path)
         candidates = []
-        for p in reversed(ad.requests(path)):
+        for p in reversed(reckon._try(ad.requests, path) or []):
             if len(candidates) >= MAX_PER_SESSION:
                 break
             key = (int(p["ts"]), p["text"][:200])
@@ -108,7 +108,7 @@ def select(project, n, any_project=False, agent="claude-code"):
             if p["last"] and now - p["last_event"] < ACTIVE_S:   # may still be running
                 RECENT_SKIPPED += 1
                 continue
-            m = ad.measure(path, since=p["ts"])
+            m = reckon._try(ad.measure, path, since=p["ts"])
             if not m or m["agent_min"] < MIN_AGENT_MIN:
                 continue
             candidates.append(dict(p, session=sid[:getattr(ad, "SHORT_ID", 8)], agent=ad.NAME, agent_min=m["agent_min"], wait_min=m["wait_min"],
@@ -385,3 +385,5 @@ if __name__ == "__main__":
         main()
     except (RuntimeError, sqlite3.Error) as exc:   # an agent's log format reckon does not know
         sys.exit(f"reckon: {exc}")
+    finally:
+        reckon._report_unreadable()

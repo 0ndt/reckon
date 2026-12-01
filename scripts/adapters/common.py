@@ -148,8 +148,9 @@ def compute(trace, since=None, turns=0):
         # Lets the caller tell the session the estimate was made in (the
         # agent was working there right then: it ran the record command)
         # from sessions that merely have older or newer turns.
-        result["estimate_in_session"] = any(
-            since - ESTIMATE_NEAR_S <= ts <= since + 60 for ts, who in events if who == "agent")
+        near = [abs(ts - since) for ts, who in events
+                if who == "agent" and since - ESTIMATE_NEAR_S <= ts <= since + 60]
+        result["estimate_gap_s"] = min(near) if near else None
         result["window_from"] = t_from
     return result
 

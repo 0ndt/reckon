@@ -144,6 +144,11 @@ def _agent_record(kind, p):
     return False
 
 
+def _model_output(kind, p):
+    return kind == "token_usage_record" or (kind == "response_item" and (
+        p.get("type") in TOOL_CALLS or p.get("type") == "reasoning" or p.get("role") == "assistant"))
+
+
 def load(path):
     trace = Trace(session_name(path), NAME)
     model = None
@@ -184,8 +189,12 @@ def load(path):
                 continue
             if kind == "response_item" and p.get("role") == "user":
                 user_items += 1
-            if turn_start is not None or not _agent_record(kind, p):
+            if not _agent_record(kind, p):
                 continue     # set-up written around the prompt, not agent work
+            if turn_start is not None:
+                if not _model_output(kind, p):
+                    continue
+                turn_start = None    # a turn with no typed prompt (e.g. auto-continue): agent work all the same
             trace.events.append((ts, "agent"))
             if kind == "response_item" and p.get("type") in TOOL_CALLS:
                 if tool_at is None:

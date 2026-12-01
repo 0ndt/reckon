@@ -23,7 +23,9 @@ forked session starts with copies of the original's earlier messages; only
 messages from the fork's own creation on are measured.
 
 A "path" for this adapter is "<database file>#<session id>". Tested against
-OpenCode 2.2.5; an older or newer schema is reported, not guessed at.
+OpenCode 2.2.5; a database without these tables, or assistant messages in a
+shape this adapter does not know, raise RuntimeError instead of being
+measured wrong.
 """
 
 import json
