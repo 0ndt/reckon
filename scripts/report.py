@@ -205,7 +205,9 @@ def tables(res):
 def markdown(res):
     lines = ["# reckon report", "",
              f"{res['n']} finished items" + (f" since {res['since']}" if res.get("since") else "") +
-             f" in {res['history']}. Aim: about 50% at or below P50 and 90% at or below P90.", ""]
+             f" in {res['history']}" +
+             (f" ({res['skipped']} item(s) with an actual skipped: no usable P50/P90 or actual)" if res.get("skipped") else "") +
+             ". Aim: about 50% at or below P50 and 90% at or below P90.", ""]
     for title, rows in tables(res):
         lines += [f"## {title}", "", "| " + " | ".join(HEAD) + " |", "|" + "---|" * len(HEAD)]
         lines += ["| " + " | ".join(r) + " |" for r in rows]
@@ -235,11 +237,13 @@ def html_page(res):
 
 
 def build(items, by, since=None, with_compare=False, history=""):
+    total = sum(1 for it in items if isinstance(it, dict) and isinstance(it.get("actual"), dict)
+                and (not since or str(it.get("date") or "") >= since))
     items = usable(items, since)
     home = os.path.expanduser("~")
-    if history.startswith(home):
+    if history.startswith(home + os.sep):
         history = "~" + history[len(home):]
-    res = {"history": history, "since": since, "n": len(items), "overall": score(items) if items else {"n": 0},
+    res = {"history": history, "since": since, "n": len(items), "skipped": total - len(items), "overall": score(items) if items else {"n": 0},
            "by": {key: grouped(items, key) for key in by}}
     if with_compare:
         res["compare"] = compare(items)
@@ -261,7 +265,9 @@ def main(argv=None):
         sys.exit(f"unknown group {', '.join(bad)}; choose from {', '.join(GROUPS)}")
     if args.since:
         try:
-            datetime.date.fromisoformat(args.since)
+            if len(args.since) != 10:
+                raise ValueError
+            args.since = datetime.date.fromisoformat(args.since).isoformat()
         except ValueError:
             sys.exit(f"--since wants a date like 2026-12-01, got {args.since!r}")
     if args.history:
@@ -275,7 +281,7 @@ def main(argv=None):
                         items.append(json.loads(line))
                     except ValueError:
                         bad += 1
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             sys.exit(f"cannot read {args.history}: {exc}")
         if bad:
             reckon.warn(f"{args.history}: skipped {bad} line(s) that are not valid JSON")

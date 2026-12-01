@@ -50,7 +50,7 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reckon  # noqa: E402
-from adapters import ADAPTERS
+from adapters import ADAPTERS  # noqa: E402
 from adapters.common import REPLAY_FOLDER_PREFIX  # noqa: E402
 
 DEFAULT_N = 12
@@ -207,6 +207,8 @@ def ask_agent(estimator, reqs, model, binary):
         prompt = system_prompt() + "\n\n" + AGENT_NOTE + "\n\n---\n\n" + build_prompt(reqs)
         out_file = os.path.join(work, "answer.txt")
         if estimator == "opencode":
+            # `opencode run` takes the message as an argument (about 20 KB here): fine on macOS and
+            # Linux, close to the 32 KB command-line limit on Windows
             cmd, stdin = [binary or "opencode", "run", prompt] + (["--model", model] if model else []), None
         else:   # the prompt goes on stdin ("-"), away from argument-length limits
             cmd = [binary or "codex", "exec", "-s", "read-only", "--skip-git-repo-check", "-C", work,
