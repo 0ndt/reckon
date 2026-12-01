@@ -908,6 +908,15 @@ def _public(m, keys=HISTORY_KEYS):
     return {k: m[k] for k in keys if k in m}
 
 
+def _stored(m):
+    """What an actual keeps in history.jsonl; the branch name is hashed like
+    titles when RECKON_HASH_TITLES=1 (branch names often carry ticket ids)."""
+    actual = _public(m)
+    if hashing() and actual.get("branch"):
+        actual["branch"] = "sha1:" + hashlib.sha1(str(actual["branch"]).encode("utf-8")).hexdigest()[:12]
+    return actual
+
+
 def _in_project(m, root):
     """True when the session's cwd is the project root or inside it.
 
@@ -1007,7 +1016,7 @@ def cmd_actual(args):
             actual["model"] = args.model
     else:
         m, since = _measure_for(args, found["item"])
-        actual = _public(m)
+        actual = _stored(m)
         actual["sessions"] = [_short(_adapter(args.agent), actual.pop("session_id"))]
         if since is None and m.get("prompts", 1) > 1:
             why = "--whole-session was given" if args.whole_session else \
@@ -1070,7 +1079,7 @@ def cmd_backfill(args):
                  for s in (e["item"].get("actual") or {}).get("sessions", [])}
         added = 0
         for m in measured:
-            actual = _public(m)
+            actual = _stored(m)
             sid = _short(ad, actual.pop("session_id"))
             if sid in known:
                 continue

@@ -40,7 +40,7 @@ import os
 import re
 from datetime import datetime
 
-from .common import WAIT_THRESHOLD_S, Trace, compute
+from .common import WAIT_THRESHOLD_S, Trace, compute, replay_folder
 from .common import requests as common_requests
 
 NAME = "codex"
@@ -111,6 +111,8 @@ def list_sessions(project_filter=None):
         if not _user_thread(meta):
             continue
         cwd = meta.get("cwd")
+        if replay_folder(cwd) and not replay_folder(project_filter):
+            continue    # replay.py's own guessing call
         if not project_filter or (cwd and _inside(cwd, project_filter)):
             keep.append(p)
     return keep

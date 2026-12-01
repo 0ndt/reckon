@@ -313,14 +313,17 @@ that, the skill says so instead of estimating.
     title, the short title, task type, the repo folder name, agent name,
     model id, the time of the estimate, the numbers, and module names in
     full mode; per actual, minutes, round counts, the start time, the
-    model id and the first 8 characters of the session id.
+    model id, the start of the session id and, when the agent's log has
+    them, the provider, the git branch name, tokens and dollars.
   - `profile.md` and `sources.json`: file counts, folder names, file
     types, build and CI file names, script commands, the most-changed file
     paths, the branch name and commit hash, and the agent's notes.
   - `estimates/*.md`: the full-mode reports the agent writes.
-- `RECKON_HASH_TITLES=1` stores a hash instead of the title and builds
-  the id from that hash. It does not hide the repo folder name, module
-  names or anything in `profile.md` and `estimates/`.
+- `RECKON_HASH_TITLES=1` stores a hash instead of the title and the
+  branch name (branch names often carry ticket ids) and builds the id from
+  the title hash. It does not hide the repo folder name, module names or
+  anything in `profile.md` and `estimates/`. Check this before sharing
+  `history.jsonl` through git.
 - `history.jsonl` can be edited by hand. A line the script cannot parse is
   reported with its line number, skipped for calibration, and kept as it
   is. Writers take a lock file, so parallel agents do not lose each
@@ -358,10 +361,11 @@ SKILL.md never loads them and agents do not need them.
 
 `report.py` reads the finished items in `history.jsonl` and shows, overall
 and per group (agent, model, provider, type, repo, branch, skill version,
-method or month): n, the median actual, the error of the P50 with a 95%
-bootstrap interval, actual / P50, and the share at or below the P50 and P90
-(aim: about 50% and 90%), plus the work's tokens and dollars when the
-agent's log has them. Groups under 5 items are listed but not scored.
+method or month): n, the median actual, the error of the P50 relative to the
+actual (MdAPE), actual / P50, and the share at or below the P50 and P90
+(aim: about 50% and 90%), each with a 95% interval, plus the median tokens
+and dollars per item of the work when the agent's log has them (with how
+many items had them). Groups under 5 items are listed but not scored.
 Agents get different work, so `--compare` puts agents side by side only
 inside one task type. `--by branch` groups the requests of one branch,
 which is the closest thing to "one task" until tasks are tracked as such.
@@ -400,8 +404,11 @@ MIT. Version 0.7.0.
 - `actual` also stores provider, branch, tokens and dollars when the
   agent's log has them, so reports can show the cost of the work.
 - `replay.py --estimator opencode|codex`: get the guesses from another
-  agent CLI (in an empty temporary folder; tokens and dollars read back from
-  that call's own session log).
+  agent CLI. The call runs in an empty temporary folder, is told to use no
+  tools (Codex also runs read-only; OpenCode keeps its usual permissions),
+  and its own session is skipped by `actual`, `sessions`, `backfill` and
+  `replay`. Tokens and dollars are read back from that session's log.
+- `RECKON_HASH_TITLES=1` also hashes the stored branch name.
 - The estimating method and SKILL.md text are unchanged from 0.6.0 (only
   the version number), so the sealed test of 0.6.0 still applies.
 

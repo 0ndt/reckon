@@ -33,7 +33,7 @@ import os
 import sqlite3
 from urllib.parse import quote
 
-from .common import WAIT_THRESHOLD_S, Trace, compute
+from .common import WAIT_THRESHOLD_S, Trace, compute, replay_folder
 from .common import requests as common_requests
 
 NAME = "opencode"
@@ -82,7 +82,8 @@ def list_sessions(project_filter=None):
     finally:
         con.close()
     return [f"{db}#{sid}" for sid, directory in rows
-            if not project_filter or (directory and _inside(directory, project_filter))]
+            if (not replay_folder(directory) or replay_folder(project_filter))
+            and (not project_filter or (directory and _inside(directory, project_filter)))]
 
 
 def session_name(path):

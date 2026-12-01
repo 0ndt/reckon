@@ -44,7 +44,47 @@ class Report(unittest.TestCase):
         self.assertGreaterEqual(cc["mdape_ci"][1], cc["mdape"])
         self.assertIn("note", agents["opencode"])                      # one item: not scored
         self.assertEqual(agents["codex"]["tokens_median"], 1000)
-        self.assertEqual(agents["codex"]["cost_usd_total"], 2.5)
+        self.assertEqual((agents["codex"]["cost_n"], agents["codex"]["cost_usd_median"]), (5, 0.5))
+        self.assertEqual(agents["codex"]["tokens_n"], 5)
+
+    def test_known_answers(self):
+        # actual 2, 4, 5, 6, 9, 20 against P50 5 / P90 15
+        cc = report.build(self.items(), ["agent"])["by"]["agent"]["claude-code"]
+        # |P50 - actual| / actual: 1.5 .25 0 .167 .444 .75 -> median of .25 and .444
+        self.assertAlmostEqual(cc["mdape"], round((0.25 + 4 / 9) / 2, 3), places=3)
+        geo = round((2 * 4 * 5 * 6 * 9 * 20) ** (1 / 6) / 5, 2)
+        self.assertEqual(cc["actual_over_p50"], geo)
+        lo, hi = cc["actual_over_p50_ci"]
+        self.assertLessEqual(lo, geo)
+        self.assertGreaterEqual(hi, geo)
+
+    def test_a_perfect_small_group_still_has_an_honest_interval(self):
+        items = [item("x", "m", "docs", 10, 30, a) for a in (5, 6, 7, 8, 9)]
+        s = report.build(items, [])["overall"]
+        self.assertEqual(s["at_or_below_p90"], 1.0)
+        self.assertLess(s["at_or_below_p90_ci"][0], 0.6)     # Wilson at 5 of 5: about 0.57-1
+        self.assertEqual(s["at_or_below_p90_ci"][1], 1.0)
+
+    def test_hand_edited_history_does_not_crash(self):
+        bad = [
+            {"estimate": "x", "actual": [1]},
+            {"estimate": {"a_p50": 5, "a_p90": 15}, "actual": {"agent_min": "Infinity"}},
+            {"estimate": {"a_p50": 5, "a_p90": 2}, "actual": {"agent_min": 3}},          # P90 below P50
+            {"date": 20261201, "agent": {"a": 1}, "type": 7,
+             "estimate": {"a_p50": 5, "a_p90": 15}, "actual": {"agent_min": 3, "source": "manual"}},
+            "not an object",
+        ]
+        res = report.build(self.items() + bad, list(report.GROUPS), with_compare=True)
+        self.assertEqual(res["n"], 13)
+        self.assertIn("unknown", res["by"]["agent"])           # dict agent, manual source
+        self.assertIn("7", res["by"]["type"])
+        report.markdown(res)
+        report.html_page(res)
+
+    def test_group_names_cannot_break_the_table(self):
+        items = [item("a|b\nc", "m", "docs", 2, 6, 1)]
+        md = report.markdown(report.build(items, ["agent"]))
+        self.assertIn("| a/b c |", md)
 
     def test_compare_only_types_done_by_several_agents(self):
         res = report.build(self.items(), [], with_compare=True)
@@ -78,9 +118,20 @@ class Report(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["n"], 12)
         self.assertTrue(os.path.exists(page))
-        bad = subprocess.run([sys.executable, os.path.join(SCRIPTS, "report.py"), "--history", hist, "--by", "colour"],
-                             capture_output=True, text=True, timeout=60)
-        self.assertNotEqual(bad.returncode, 0)
+        run = lambda *a: subprocess.run([sys.executable, os.path.join(SCRIPTS, "report.py"), "--history", hist, *a],
+                                        capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(run("--by", "colour").returncode, 0)
+        wrong_date = run("--since", "01/12/2026")
+        self.assertNotEqual(wrong_date.returncode, 0)
+        self.assertIn("2026-12-01", wrong_date.stderr)
+        with open(hist, "a") as fh:
+            fh.write("{broken\n")
+        tolerant = run()
+        self.assertEqual(tolerant.returncode, 0, tolerant.stderr)
+        self.assertIn("skipped 1 line", tolerant.stderr)
+        missing = subprocess.run([sys.executable, os.path.join(SCRIPTS, "report.py"), "--history", hist + ".nope"],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertIn("cannot read", missing.stderr)
 
 
 class OtherEstimators(unittest.TestCase):
@@ -114,11 +165,58 @@ class OtherEstimators(unittest.TestCase):
         guesses, _cost = replay.ask_agent("codex", self.REQS, None, binary)
         self.assertEqual(guesses, {"r01": 4.0, "r02": 4.0, "r03": 4.0})
 
-    def test_a_failing_agent_stops_with_its_message(self):
+    def replay_folders(self):
+        return {n for n in os.listdir(tempfile.gettempdir()) if n.startswith("reckon-replay-")}
+
+    def test_a_failing_agent_stops_with_its_message_and_cleans_up(self):
+        before = self.replay_folders()
         binary = self.fake("import sys\nsys.stderr.write('no key configured')\nsys.exit(3)\n")
         with self.assertRaises(SystemExit) as ctx:
             replay.ask_agent("codex", self.REQS, None, binary)
         self.assertIn("no key configured", str(ctx.exception))
+        self.assertEqual(self.replay_folders(), before)
+
+    def test_a_silent_agent_times_out_and_cleans_up(self):
+        before = self.replay_folders()
+        binary = self.fake("import time\ntime.sleep(30)\n")
+        saved = replay.AGENT_TIMEOUT_S
+        replay.AGENT_TIMEOUT_S = 1
+        self.addCleanup(setattr, replay, "AGENT_TIMEOUT_S", saved)
+        with self.assertRaises(SystemExit) as ctx:
+            replay.ask_agent("opencode", self.REQS, None, binary)
+        self.assertIn("no answer", str(ctx.exception))
+        self.assertEqual(self.replay_folders(), before)
+
+    def test_codex_gets_the_prompt_on_stdin(self):
+        binary = self.fake("import sys\n"
+                           "assert sys.argv[-1] == '-'\n"
+                           "text = sys.stdin.read()\n"
+                           "assert 'Do not use any tools' in text and '### r01' in text\n"
+                           "out = sys.argv[sys.argv.index('-o') + 1]\n"
+                           "open(out, 'w').write('{\"id\": \"r01\", \"guess_min\": 2}')\n")
+        guesses, _ = replay.ask_agent("codex", self.REQS, None, binary)
+        self.assertEqual(guesses, {"r01": 2.0})
+
+    def test_adapters_skip_the_guessing_calls_own_sessions(self):
+        from adapters.common import replay_folder
+        self.assertTrue(replay_folder("/tmp/reckon-replay-abc123"))
+        self.assertTrue(replay_folder("/tmp/reckon-replay-abc123/"))
+        self.assertFalse(replay_folder("/tmp/my-reckon-replay"))
+        self.assertFalse(replay_folder(None))
+
+    def test_actuals_keep_cost_fields(self):
+        import reckon
+        for key in ("provider", "branch", "tokens", "cost_usd"):
+            self.assertIn(key, reckon.HISTORY_KEYS)
+        m = {"agent_min": 3, "branch": "feat/ACME-123-customer", "tokens": 10}
+        self.assertEqual(reckon._stored(m)["branch"], "feat/ACME-123-customer")
+        os.environ["RECKON_HASH_TITLES"] = "1"
+        try:
+            hashed = reckon._stored(m)["branch"]
+        finally:
+            del os.environ["RECKON_HASH_TITLES"]
+        self.assertTrue(hashed.startswith("sha1:"))
+        self.assertNotIn("ACME", hashed)
 
 
 if __name__ == "__main__":
