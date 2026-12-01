@@ -900,8 +900,8 @@ def _adapter(name):
     return ADAPTERS[name]
 
 
-HISTORY_KEYS = ("session_id", "source", "scope", "start", "model", "rounds", "agent_min", "wait_min", "idle_min",
-                "human_turns", "human_gap_min", "wall_min")
+HISTORY_KEYS = ("session_id", "source", "scope", "start", "model", "provider", "branch", "rounds", "agent_min",
+                "wait_min", "idle_min", "human_turns", "human_gap_min", "wall_min", "tokens", "cost_usd")
 
 
 def _public(m, keys=HISTORY_KEYS):

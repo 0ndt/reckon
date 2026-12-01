@@ -18,8 +18,9 @@ never loads it, and it writes nothing to history.jsonl. The report is saved
 under <store>/replay/.
 
 Privacy: the request text (first message of each request, and the message
-before it as context) is sent to the model through your own `claude` CLI,
-the same way your normal agent sessions are. Use --list to see exactly what
+before it as context) is sent to the model through your own `claude` CLI
+(or `opencode` / `codex` with --estimator), the same way your normal agent
+sessions are. Use --list to see exactly what
 would be sent, or --prompt-only / --guesses to use another agent.
 
 Usage:
@@ -28,6 +29,8 @@ Usage:
   python3 replay.py --list             # show the selected requests only
   python3 replay.py --prompt-only      # print the prompt for another agent
   python3 replay.py --guesses g.jsonl  # score guesses you got elsewhere
+  python3 replay.py --estimator opencode --model provider/model   # guesses from OpenCode
+  python3 replay.py --estimator codex                             # guesses from Codex CLI
 """
 
 import argparse
@@ -181,6 +184,49 @@ def ask_claude(reqs, model, claude_bin):
             "output_tokens": int(usage.get("output_tokens") or 0),
             "usd": data.get("total_cost_usd"), "model": ", ".join(models) or model or "CLI default"}
     return parse_guesses(data.get("result")), cost
+
+
+def ask_agent(estimator, reqs, model, binary):
+    """One batched call through OpenCode or Codex CLI. Returns (guesses, cost).
+
+    The call runs in a new empty temporary folder, so it cannot read your
+    repository and its own session never counts as one of your project's
+    requests. Tokens and dollars are read back from that session's log with
+    reckon's own adapter, when the agent records them."""
+    work = tempfile.mkdtemp(prefix="reckon-replay-")
+    prompt = system_prompt() + "\n\n---\n\n" + build_prompt(reqs)
+    if estimator == "opencode":
+        cmd = [binary or "opencode", "run", prompt] + (["--model", model] if model else [])
+    else:
+        out_file = os.path.join(work, "answer.txt")
+        cmd = [binary or "codex", "exec", "-s", "read-only", "--skip-git-repo-check", "-C", work,
+               "-o", out_file, prompt] + (["-m", model] if model else [])
+    t0 = time.time()
+    try:
+        # PWD too: OpenCode takes the session folder from it, not from the process cwd
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900, cwd=work,
+                              stdin=subprocess.DEVNULL, env=dict(os.environ, PWD=work))
+    except FileNotFoundError:
+        sys.exit(f"'{cmd[0]}' not found. Install {estimator}, or pass --estimator-bin.")
+    sec = time.time() - t0
+    text = proc.stdout
+    if estimator == "codex" and os.path.exists(os.path.join(work, "answer.txt")):
+        with open(os.path.join(work, "answer.txt"), encoding="utf-8") as fh:
+            text = fh.read()
+    if proc.returncode != 0 and not parse_guesses(text):
+        sys.exit(f"{estimator} failed (exit {proc.returncode}):\n" + (proc.stderr or proc.stdout)[-800:])
+    cost = {"calls": 1, "seconds": round(sec, 1), "tokens": None, "usd": None,
+            "model": model or f"{estimator} default"}
+    ad = ADAPTERS.get(estimator)
+    paths = reckon._try(ad.list_sessions, work) if ad else None
+    if paths:
+        m = reckon._try(ad.measure, paths[0])
+        if m:
+            cost["tokens"] = m.get("tokens")
+            cost["usd"] = m.get("cost_usd") or None
+            cost["model"] = m.get("model") or cost["model"]
+    shutil.rmtree(work, ignore_errors=True)
+    return parse_guesses(text), cost
 
 
 # ---------------------------------------------------------------- scoring
@@ -337,8 +383,12 @@ def main(argv=None):
     ap.add_argument("--any-project", action="store_true", help="use sessions of every project")
     ap.add_argument("--agent", default="claude-code", choices=sorted(ADAPTERS),
                     help="whose past sessions to replay (default claude-code)")
-    ap.add_argument("--model", help="model for the guesses (default: the claude CLI default)")
+    ap.add_argument("--estimator", default="claude", choices=("claude", "opencode", "codex"),
+                    help="agent CLI that makes the guesses (default claude)")
+    ap.add_argument("--model", help="model for the guesses (default: that CLI's default; "
+                    "OpenCode wants provider/model)")
     ap.add_argument("--claude-bin", default=os.environ.get("CLAUDE_BIN") or "claude")
+    ap.add_argument("--estimator-bin", help="path or wrapper for the opencode or codex command")
     ap.add_argument("--list", action="store_true", help="show the selected requests and stop")
     ap.add_argument("--prompt-only", action="store_true", help="print the estimation prompt and stop")
     ap.add_argument("--guesses", help="JSON lines {id, guess_min} from another agent; skips the model call")
@@ -364,6 +414,8 @@ def main(argv=None):
         with open(args.guesses, encoding="utf-8") as fh:
             guesses = parse_guesses(fh.read())
         cost = {"calls": 0, "model": "guesses from " + os.path.basename(args.guesses)}
+    elif args.estimator != "claude":
+        guesses, cost = ask_agent(args.estimator, reqs, args.model, args.estimator_bin)
     else:
         if not shutil.which(args.claude_bin) and not os.path.exists(args.claude_bin):
             sys.exit(f"'{args.claude_bin}' not found. Install Claude Code, pass --claude-bin, "
