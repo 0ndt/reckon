@@ -369,23 +369,37 @@ them, AgentTime, is secondhand with no primary source linked.
 
 ## License
 
-MIT. Version 0.5.0.
+MIT. Version 0.6.0.
 
 ## Changelog
 
-**Unreleased**
+**0.6.0** (OpenCode and Codex CLI measured for real)
 
 - Measured actuals for OpenCode (`--agent opencode`) and Codex CLI
   (`--agent codex`), on `actual`, `sessions`, `backfill` and `replay.py`.
+  Tried live on small real tasks with both agents through an
+  OpenAI-compatible gateway.
 - All adapters share one measurement core (`scripts/adapters/common.py`);
-  the Claude Code numbers are unchanged (checked on 60 real sessions).
-- Contract tests on scrubbed real sessions (timings kept, text removed).
+  the Claude Code numbers are unchanged (checked on 150 real sessions).
+- Codex: the pause before each prompt is human time, not agent time (Codex
+  writes set-up records before the prompt); a round is one model response
+  that called a tool; subagent threads are not listed.
+- OpenCode: a forked session is measured from the fork on, not again from
+  the copied messages; subagent sessions are not listed.
+- An agent log format reckon does not recognise stops with a message
+  instead of being measured wrong.
+- `actual` measures the session the estimate was made in (the agent was
+  working there when it ran `record`); if none, the session whose work
+  starts soonest after the estimate. Before, it took the newest session,
+  which was wrong when `actual` ran after later tasks.
 - Sessions are matched by each agent's own id (`--session <prefix>`);
   OpenCode and Codex ids keep more characters in history so they stay unique.
-- `actual` run late, after newer sessions exist, measures the session the
-  estimate was made in (or the first one after it), not the newest one.
-- `replay.py` says when requests were left out because they ended less than
-  10 minutes ago.
+- `replay.py` counts every tool round of a Claude Code request (before,
+  only the first record of each message), so a few more requests pass its
+  minimum, and it says when requests were left out because they ended less
+  than 10 minutes ago.
+- Contract tests on scrubbed real sessions (timings kept, text, file names
+  and paths removed; a test checks no path survives).
 
 **0.5.0** (drift study and early calibration)
 

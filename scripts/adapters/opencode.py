@@ -18,7 +18,9 @@ Mapping onto the common definitions (adapters/common.py):
   tokens / cost per assistant message (data.tokens, data.cost)
 
 Sessions started by another session (subagents, `parent_id` set) are not
-listed; their time shows in the parent as the time it waited on them.
+listed; their time shows in the parent as the time it waited on them. A
+forked session starts with copies of the original's earlier messages; only
+messages from the fork's own creation on are measured.
 
 A "path" for this adapter is "<database file>#<session id>". Tested against
 OpenCode 2.2.5; an older or newer schema is reported, not guessed at.
@@ -27,12 +29,13 @@ OpenCode 2.2.5; an older or newer schema is reported, not guessed at.
 import json
 import os
 import sqlite3
+from urllib.parse import quote
 
 from .common import WAIT_THRESHOLD_S, Trace, compute
 from .common import requests as common_requests
 
 NAME = "opencode"
-SHORT_ID = 16     # "ses_" plus 12 characters
+SHORT_ID = 20     # "ses_" + 16: the first 12 after "ses_" are only a timestamp
 WAIT_TOOLS = {"shell", "bash", "execute"}
 
 
@@ -44,7 +47,7 @@ def db_path():
 
 
 def _connect(path):
-    con = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=5)
+    con = sqlite3.connect("file:" + quote(os.path.abspath(path)) + "?mode=ro", uri=True, timeout=5)
     tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
     if not {"session_v2", "session_message"} <= tables:
         con.close()
@@ -92,7 +95,8 @@ def load(path):
     db, sid = _split(path)
     con = _connect(db)
     try:
-        row = con.execute("select directory, title, model from session_v2 where id = ?", (sid,)).fetchone()
+        row = con.execute("select directory, title, model, fork_session_id, time_created from session_v2 "
+                          "where id = ?", (sid,)).fetchone()
         if not row:
             return None
         messages = con.execute("select type, time_created, data from session_message "
@@ -105,6 +109,8 @@ def load(path):
         trace.provider = (json.loads(row[2]) or {}).get("providerID") if row[2] else None
     except ValueError:
         pass
+    forked_at = _ms(row[4]) if row[3] else None
+    assistants = understood = 0
     for kind, created, raw in messages:
         try:
             data = json.loads(raw)
@@ -112,7 +118,7 @@ def load(path):
             continue
         times = data.get("time") or {}
         start = _ms(times.get("created")) or _ms(created)
-        if start is None:
+        if start is None or (forked_at and start < forked_at):
             continue
         if kind == "user":
             trace.events.append((start, "human"))
@@ -120,6 +126,9 @@ def load(path):
             continue
         if kind != "assistant":
             continue
+        assistants += 1
+        if isinstance(data.get("content"), list) and isinstance(data.get("model"), dict):
+            understood += 1
         trace.events.append((start, "agent"))
         model = data.get("model") or {}
         trace.models.append((start, model.get("id")))
@@ -146,6 +155,9 @@ def load(path):
                 sum(int(cache.get(k) or 0) for k in ("read", "write"))
             cost = data.get("cost")
             trace.usage.append((start, total, float(cost) if isinstance(cost, (int, float)) else None))
+    if assistants and not understood:
+        raise RuntimeError(f"{db}: OpenCode message format not recognised (assistant messages without "
+                           "content/model); this OpenCode version is not supported yet")
     return trace
 
 
