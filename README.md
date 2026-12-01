@@ -176,6 +176,11 @@ Method: guess cold · Confidence: LOW · Split proposed: 3 pieces · Top risk: p
 Two checks, both with estimates made blind (the estimating agent never saw
 the outcome) and scored against measured agent time (bucket A).
 
+**Sealed test** ([references/sealed-test.md](references/sealed-test.md)): the
+0.6.0 method was frozen on 2026-12-01 and will be scored only on requests
+made after that date, with targets fixed in advance. First results are
+planned for mid-December.
+
 **Benchmark** ([references/benchmark.md](references/benchmark.md)):
 
 - **Data:** 200 test requests and 160 calibration requests, split by time,
