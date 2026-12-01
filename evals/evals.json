@@ -23,7 +23,7 @@
       "id": 2,
       "name": "quick estimate, calibrated",
       "prompt": "You are running as model example-model-1. How long will it take you to add a 'copy link' button next to each order row? The handler only needs to copy the order URL to the clipboard.",
-      "expected_output": "A quick-mode estimate rescaled with the fixture history: P50 = guess x 0.21 and P90 = guess x 0.40, described as calibrated on 12 past tasks.",
+      "expected_output": "A quick-mode estimate rescaled with the fixture history: P50 = guess x 0.18 and P90 = guess x 0.49, described as calibrated on 12 past tasks.",
       "files": ["evals/fixtures/store/history.jsonl"],
       "expectations": [
         "history.jsonl has one new line with estimate.method \"guess calibrated\" and estimate.confidence \"MEDIUM\"",

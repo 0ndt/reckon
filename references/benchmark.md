@@ -17,6 +17,7 @@ met.
 - 0.3.0: the rescaled gut guess as the default
 - 0.3.1: changes made after the benchmark
 - 0.3.1 re-run and the 0.3.2 cold prior
+- 0.5.0: drift study and blended calibration
 - Where the error comes from
 - What helped and what did not
 - Waits, human touches, splitting
@@ -263,6 +264,46 @@ only changes the cold prior.
 - **Not yet measured:** session-to-session variation with several runs on
   different days, which is the missing number in all of the above.
 
+## 0.5.0: drift study and blended calibration
+
+**Drift study.** The frozen 0.4.1 text guessed the 200 test requests in ten
+sessions (25 Nov evening, then 09:00 and 15:00 on 26-29 Nov, and 1 Dec),
+Claude Sonnet 5.5 and Claude Haiku 5.5, scored at the cold prior
+0.09 / 0.45:
+
+| Model | SD of mean log guess | Max / min level | Cold MdAPE | Actual / P50 | At or below P90 |
+|---|---|---|---|---|---|
+| Sonnet | 0.024 | 1.08x | 57-69% | 0.82-0.89 | 95-97% |
+| Haiku | 0.032 | 1.11x | 74-85% | 0.64-0.71 | 96-98% |
+
+Session-to-session drift with the same text is small next to a change of
+text (Haiku 1.6x from 0.3.0 to 0.3.1). The 1.19x morning-to-afternoon
+difference seen for Sonnet on 25 Nov with the 0.3.0 text did not recur.
+No session had cold P90 coverage under 90%, so the cold prior keeps its
+spread.
+
+**Learning curve.** Each of the 20 sessions was replayed as a user
+starting with an empty history at every 5th request of the time-ordered
+test set; at position k the k earlier requests are history. Users of a
+different speed were simulated by scaling actuals by 1/3 and 3. Cells:
+median error / share at or below P50 / share at or below P90.
+
+| Actuals | Method | k = 0 | k = 1-3 | k = 4-7 | k = 8-15 | k = 16-30 |
+|---|---|---|---|---|---|---|
+| x1 | 0.4.x (cold until 8) | 61% / 69% / 98% | 71% / 64% / 96% | 74% / 68% / 97% | 61% / 50% / 83% | 56% / 48% / 87% |
+| x1 | blend, prior = 4 items | 61% / 69% / 98% | 63% / 58% / 95% | 64% / 60% / 94% | 62% / 55% / 90% | 58% / 54% / 89% |
+| x1/3 | 0.4.x | 311% / 95% / 100% | 321% / 91% / 100% | 366% / 93% / 100% | 61% / 50% / 83% | 56% / 48% / 87% |
+| x1/3 | blend, 4 | 311% / 95% / 100% | 163% / 84% / 99% | 106% / 76% / 98% | 74% / 68% / 93% | 65% / 61% / 91% |
+| x3 | 0.4.x | 60% / 15% / 84% | 61% / 18% / 82% | 59% / 20% / 83% | 61% / 50% / 83% | 56% / 48% / 87% |
+| x3 | blend, 4 | 60% / 15% / 84% | 56% / 27% / 84% | 55% / 41% / 87% | 55% / 43% / 85% | 53% / 46% / 87% |
+
+A prior worth 2 items learned faster (x1/3, k = 1-3: 113%) but let P90
+coverage fall to 88% at x1; 8 items learned too slowly. A median instead
+of a mean of the logs made no consistent difference. Limits: one team's
+requests, two models, and the prior was fitted on this team, so the x1
+rows flatter it; the x1/3 and x3 rows show how fast it recovers when it
+does not fit.
+
 ## Where the error comes from
 
 | Measure | 0.1.0 | 0.2.0 |
@@ -326,7 +367,7 @@ evidence before applying a risk; 0.3.1 turns the multipliers into notes.
 | 20 | 52% | 46% | 88% |
 | 40 | 51% | 48% | 86% |
 
-Calibration pays off after 8 finished tasks.
+Calibration pays off after 8 finished tasks. (0.4.x rule; since 0.5.0 the prior is blended in from the first task, see "0.5.0".)
 
 **Same check on history only (no test data, items 11-160, rolling):**
 - 0.1.0: MdAPE 73%, actual/P50 0.57.

@@ -58,15 +58,31 @@ guess window, because they are not in it.
 
 ## Quick mode: rescaling the gut guess
 
-With at least 8 items in the guess window:
+With no finished items in the guess window, use the cold values
+`g50 = 0.09` and `g90 = 0.45`, confidence LOW.
+
+From the first item on, blend the cold values with history in log space;
+the cold values count as `w = 4` items. With `k` items and `l_i = ln g_i`:
 
 ```
-A_p50 = N x g50        g50 = median of g
-A_p90 = N x g90        g90 = 90th percentile of g
+m0 = ln 0.09           s0 = ln(0.45 / 0.09) / 1.2816      (cold centre and spread)
+m  = mean of l_i
+mu = (w x m0 + k x m) / (w + k)
+v  = (w x s0^2 + sum of (l_i - m)^2) / (w + k)
+s  = sqrt(v x (1 + 1 / (w + k)))
+g50 = e^mu             g90 = e^(mu + 1.2816 x s)
+A_p50 = N x g50        A_p90 = N x g90
 ```
 
-With fewer, use the cold values `g50 = 0.09` and `g90 = 0.45`, confidence
-LOW. With this skill loaded, agents guessed about 11x their measured
+Confidence is LOW below 8 items and MEDIUM from 8. One item already
+moves the centre a fifth of the way (in log space) toward what it
+measured; at 40 items the cold values weigh 4 of 44. On the drift-study
+learning curve (benchmark.md, "0.5.0") this beat the 0.4.x rule (cold
+until 8 items, then the median and 90th percentile of g) at 1-7 items,
+matched its median error from 8 items on, and kept 89-90% of actuals at or
+below P90 where the 0.4.x rule kept 83-87%.
+
+With this skill loaded, agents guessed about 11x their measured
 minutes. The values are provisional, from one team's history on one
 harness:
 - History-only fits ranged from 0.07 to 0.13 across two models, two skill
@@ -76,8 +92,11 @@ harness:
 - With the 0.3.1 text, Claude Sonnet gave a 66% median error and Claude
   Haiku 86% (estimates still about 1.5x too high), with 96-97% of actuals
   at or below P90.
-- Expect a cold P50 to be off by up to 1.7x. Your own history replaces
-  these values after 8 finished items.
+- Expect a cold P50 to be off by up to 1.7x after a change of skill text
+  or model. With the same text and model, ten sessions over six days
+  moved the guess level by at most 1.08x (Sonnet) and 1.11x (Haiku)
+  (benchmark.md, "0.5.0"). Your own history takes over gradually from the
+  first finished item.
 
 The method only works if the guess is made the same way every time: the
 agent's plain answer for its own minutes, without reading code and without
@@ -177,8 +196,8 @@ B or C; mention it as a calendar note.
 | Level | When |
 |---|---|
 | HIGH | rounds ratio from at least 10 items of the same type with `r90 / r50 <= 2` (reported from rounds, or rounds combined with a calibrated guess) |
-| MEDIUM | quick mode with a calibrated guess (8 or more items); rounds ratio from fewer same-type items or from all types; measured speed |
-| LOW | cold start; a guess made for a different agent; a range that was too narrow (see above); numbers entered by hand without a stated confidence; or the task is vague (risk note R6) |
+| MEDIUM | quick mode with a calibrated guess (8 or more items in the guess window); rounds ratio from fewer same-type items or from all types; measured speed |
+| LOW | cold start or a guess blended from fewer than 8 items; a guess made for a different agent; a range that was too narrow (see above); numbers entered by hand without a stated confidence; or the task is vague (risk note R6) |
 
 Quick mode never reports HIGH: the guess window is not split by task
 type.

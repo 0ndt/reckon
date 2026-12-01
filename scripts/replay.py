@@ -313,7 +313,7 @@ def report(rows, cost, project, hide_text=False):
               f"{cold['at_or_below_p50_pct']}% | {cold['at_or_below_p90_pct']}% |",
               (f"| reckon, calibrated | {cal['median_error_pct']}% | {cal['actual_over_p50']} | "
                f"{cal['at_or_below_p50_pct']}% | {cal['at_or_below_p90_pct']}% |" if cal else
-               f"| reckon, calibrated | n/a: needs at least {reckon.MIN_ALL_ITEMS + 1} requests (-n) | | | |"), ""]
+               "| reckon, calibrated | n/a: needs at least 2 requests (-n) | | | |"), ""]
     lines += ["**Cost of estimating** (" + cost.get("model", "?") + "):", ""]
     sec, tok, usd = cost.get("seconds"), cost.get("tokens"), cost.get("usd")
     lines.append("| | Total | Per request | Share of the work it sized |")
@@ -333,8 +333,9 @@ def report(rows, cost, project, hide_text=False):
               "  the repository or the conversation, so live guesses can differ.",
               "- Calibrated = leave-one-out: each request is scaled by the other "
               f"{n - 1} requests' actual/guess ratios,",
-              "  which is what reckon does once your history has 8 or more finished items. With this",
-              "  few requests the numbers move a lot from one sample to the next.",
+              "  blended with the cold prior as reckon does from the first finished item (the prior",
+              f"  counts as {reckon.GUESS_PRIOR_WEIGHT} items, so with few requests it still leans on the cold prior).",
+              "  With few requests the numbers move a lot from one sample to the next.",
               "- Actual = measured from the transcript, from the request until the next message you sent.",
               "- This replay writes nothing to history.jsonl. To calibrate for real, record estimates",
               "  and actuals as SKILL.md describes."]

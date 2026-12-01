@@ -73,7 +73,7 @@ The letters spell out the method:
 | **R** | Realistic | estimates in agent units, not human timelines |
 | **E** | Estimates | agent time is always a P50/P90 range with a confidence level |
 | **C** | Calibrated | scales by the ratio of actual to estimated time on past tasks |
-| **K** | Known | uses measured history once there is some; before 8 finished tasks it has no known outcomes of yours and falls back to a provisional prior from one team's benchmark, marked LOW |
+| **K** | Known | uses measured history once there is some; with no finished tasks it falls back to a provisional prior from one team's benchmark and blends that prior with your own outcomes from the first task on, marked LOW until 8 tasks |
 | **O** | Outcomes | records what each task really took, automatically when it can |
 | **N** | Not man-days | never answers in man-days, man-hours or story points; work that people will do is out of scope |
 
@@ -129,7 +129,8 @@ Method: guess cold · Confidence: LOW · Split proposed: 3 pieces · Top risk: p
    those are. Agent guesses are consistently several times too high, so a
    measured ratio fixes most of the error. Cold start uses 0.09 and 0.45:
    a provisional prior from one team and two Claude models that can be
-   off by up to 1.7x, replaced by your own history after 8 tasks. A
+   off by up to 1.7x, blended with your own history from the first
+   finished task (the prior counts as 4 tasks). A
    backlog is the same thing N times: one guess per item, recorded in one
    `record --batch` call.
 2. **Full mode when structure matters:** a quick P90 over 2 hours; a
@@ -359,9 +360,24 @@ them, AgentTime, is secondhand with no primary source linked.
 
 ## License
 
-MIT. Version 0.4.1.
+MIT. Version 0.5.0.
 
 ## Changelog
+
+**0.5.0** (drift study and blended calibration)
+
+- The gut-guess calibration no longer waits for 8 finished items: from the
+  first one the cold prior 0.09 / 0.45 is blended with history in log
+  space, the prior counting as 4 items. On the drift-study learning curve
+  it beat 0.4.x at 1-7 items (median error 63% against 71% when the prior
+  fits, 163% against 321% when the user is 3x faster) and raised P90
+  coverage from 8 items on from 83-87% to 89-90%. Confidence stays LOW
+  below 8 items.
+- Drift study: ten sessions over six days with the frozen 0.4.1 text moved
+  the guess level by at most 1.08x (Sonnet) and 1.11x (Haiku); cold P90
+  coverage 95-98% in every session. The 1.7x warning now applies to a
+  change of skill text or model, not to day-to-day drift.
+- `replay.py` shows calibrated numbers from 2 requests on.
 
 **0.4.1**
 

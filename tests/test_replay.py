@@ -111,11 +111,13 @@ class Replay(unittest.TestCase):
         self.assertIn("Share of the work it sized", proc.stdout)
         self.assertFalse(os.path.exists(os.path.join(self.store, "history.jsonl")))
 
-    def test_small_sample_says_calibration_needs_more(self):
+    def test_small_sample_is_calibrated_with_the_prior_blend(self):
         self.many(6)
         proc = self.run_replay("-n", 6)
-        self.assertIn("n/a: needs at least 9 requests", proc.stdout)
-        self.assertIsNone(self.saved()["calibrated"])
+        self.assertIn("| reckon, calibrated | ", proc.stdout)
+        self.assertNotIn("n/a: needs", proc.stdout)
+        self.assertIsNotNone(self.saved()["calibrated"])
+        self.assertIn("leans on the cold prior", proc.stdout)
 
     def test_skips_short_prompts_slash_commands_and_duplicate_sessions(self):
         self.many(6)

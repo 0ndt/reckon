@@ -4,7 +4,7 @@ description: Estimates how long software work will take when an AI coding agent 
 license: MIT
 compatibility: Any agent that can read and write files. Python 3.9+ (standard library only) is optional; without it every step runs by hand. Automatic session measurement currently supports Claude Code transcripts.
 metadata:
-  version: "0.4.1"
+  version: "0.5.0"
   author: 0ndt
   repository: https://github.com/0ndt/reckon
 ---
@@ -110,13 +110,14 @@ by hand:
 - `g` = actual minutes / guess for each finished item that has a guess.
   The window rule is in
   [references/calibration.md](references/calibration.md) ("The window").
-  With 8 or more items in the window: `A_p50 = N x median(g)`,
-  `A_p90 = N x 90th percentile of g`.
-- Otherwise use the cold values: `A_p50 = N x 0.09`, `A_p90 = N x 0.45`,
-  confidence LOW. They are provisional, from one team's history: the guess
-  level moved by up to 1.7x between skill versions, models and days, so a
-  cold P50 can be off by that much. Your own history replaces them after
-  8 items.
+  With no finished items use the cold values: `A_p50 = N x 0.09`,
+  `A_p90 = N x 0.45`, confidence LOW. They are provisional, from one
+  team's history: a change of skill text or model moved the guess level
+  by up to 1.7x; between sessions with the same text and model it moved
+  about 1.1x.
+- From the first finished item, blend them with history: the formula is
+  in [references/calibration.md](references/calibration.md) ("Quick
+  mode"). Confidence stays LOW below 8 items.
 - Append one line to `.reckon/history.jsonl` (`ts` is the UTC time of the
   estimate):
 
