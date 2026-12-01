@@ -938,6 +938,23 @@ def _find(entries, item_id):
     return None
 
 
+UNREADABLE = []     # sessions skipped because their log format is not recognised
+
+
+def _try(fn, *a, **kw):
+    """Run an adapter call; a session reckon cannot read is skipped, not fatal."""
+    try:
+        return fn(*a, **kw)
+    except (RuntimeError, sqlite3.Error) as exc:
+        UNREADABLE.append(str(exc))
+        return None
+
+
+def _report_unreadable():
+    if UNREADABLE:
+        warn(f"skipped {len(UNREADABLE)} session(s) whose log format is not recognised, e.g. {UNREADABLE[0]}")
+
+
 def _measure_for(args, item):
     """Measure the session (or the one request in it) that did the work."""
     ad = _adapter(args.agent)
@@ -950,20 +967,26 @@ def _measure_for(args, item):
         sessions = [p for p in sessions if _session_name(ad, p).startswith(args.session)]
     found = []
     for p in sessions:
-        m = ad.measure(p, since=since, turns=args.turns) if since is not None else ad.measure(p)
+        m = _try(ad.measure, p, since=since, turns=args.turns) if since is not None else _try(ad.measure, p)
         if not m or not (args.any_project or _in_project(m, root)):
             continue
         if since is not None and not m["rounds"]:
             continue    # no agent work after the estimate in this session
-        if since is None or m.get("estimate_in_session"):
-            return m, since     # newest matching session / the one the estimate was made in
+        if since is None:
+            return m, since     # newest matching session
+        if m.get("estimate_gap_s") is not None and m["estimate_gap_s"] <= 30:
+            return m, since     # the agent was running `record` right there
         found.append(m)
     if found:
-        # The session the estimate was made in wins. Otherwise the work went
-        # on elsewhere: take the session whose measured part starts soonest
+        # The session the agent was working in when the estimate was recorded
+        # wins (closest activity first). Otherwise the work went on
+        # elsewhere: take the session whose measured part starts soonest
         # after the estimate, not simply the newest (that may be a later
         # task's) nor an unrelated session that happens to have older turns.
-        return min(found, key=lambda m: (not m.get("estimate_in_session"), m["window_from"] - since)), since
+        def rank(m):
+            gap = m.get("estimate_gap_s")
+            return (0, gap) if gap is not None else (1, m["window_from"] - since)
+        return min(found, key=rank), since
     if since is not None:
         sys.exit("no agent work found after the time this estimate was recorded "
                  f"({item['ts']}) in the matching session(s). Run `sessions` to pick another one, "
@@ -1022,7 +1045,7 @@ def cmd_sessions(args):
     paths = ad.list_sessions(None if args.any_project else root)
     shown = 0
     for p in paths:
-        m = ad.measure(p)
+        m = _try(ad.measure, p)
         if not m or not (args.any_project or _in_project(m, root)):
             continue
         extra = _public(m, ("prompts", "cost_usd", "prs"))
@@ -1038,7 +1061,7 @@ def cmd_backfill(args):
     paths = ad.list_sessions(None if args.any_project else root)
     measured = []
     for p in paths[: args.limit]:
-        m = ad.measure(p)
+        m = _try(ad.measure, p)
         if m and m["rounds"] >= 5 and (args.any_project or _in_project(m, root)):
             measured.append(m)
     with HistoryLock():
@@ -1236,3 +1259,5 @@ if __name__ == "__main__":
         main()
     except (RuntimeError, sqlite3.Error) as exc:   # an agent's log format reckon does not know
         sys.exit(f"reckon: {exc}")
+    finally:
+        _report_unreadable()

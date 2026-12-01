@@ -51,6 +51,13 @@ class Env:
                 os.environ[k] = v
 
 
+def glob_one(pattern):
+    import glob
+    found = glob.glob(pattern, recursive=True)
+    assert len(found) == 1, found
+    return found[0]
+
+
 class Contract(unittest.TestCase):
     def test_every_adapter_is_registered_and_complete(self):
         self.assertEqual(set(ADAPTERS), set(CASES))
@@ -139,6 +146,62 @@ class Contract(unittest.TestCase):
         paths = set(re.findall(r"[\w.~-]*/[\w./~-]+", text))
         self.assertLessEqual(paths, {"/tmp/fixture-project", "///tmp/fixture-project"}, paths)
 
+    def test_opencode_measures_a_fork_from_the_fork_on(self):
+        import sqlite3
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        db = os.path.join(tmp, "opencode.db")
+        shutil.copy(os.path.join(FIX, "opencode.db"), db)
+        with Env({"RECKON_OPENCODE_DB": db}):
+            path = opencode.list_sessions(None)[0]
+            whole = opencode.measure(path)
+            times = sorted(t for t, _w in opencode.load(path).events)
+            middle = int(times[len(times) // 2] * 1000)
+            con = sqlite3.connect(db)
+            con.execute("update session_v2 set fork_session_id = 'ses_other', time_created = ?", (middle,))
+            con.commit()
+            con.close()
+            forked = opencode.load(path)
+        self.assertTrue(all(t >= middle / 1000 for t, _w in forked.events))
+        self.assertLess(len(forked.rounds), whole["rounds"])
+
+    def test_unknown_formats_raise_instead_of_measuring_wrong(self):
+        import sqlite3
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        db = os.path.join(tmp, "opencode.db")
+        shutil.copy(os.path.join(FIX, "opencode.db"), db)
+        con = sqlite3.connect(db)
+        con.execute("update session_message set data = json_remove(data, '$.content') where type = 'assistant'")
+        con.commit()
+        con.close()
+        with Env({"RECKON_OPENCODE_DB": db}):
+            with self.assertRaises(RuntimeError):
+                opencode.load(opencode.list_sessions(None)[0])
+        rollout = os.path.join(tmp, "rollout-2026-01-01T00-00-00-x.jsonl")
+        with open(rollout, "w") as fh:
+            fh.write(json.dumps({"timestamp": "2026-01-01T00:00:00.000Z", "type": "response_item",
+                                 "payload": {"type": "message", "role": "user", "content": []}}) + "\n")
+            fh.write(json.dumps({"timestamp": "2026-01-01T00:00:05.000Z", "type": "token_usage_record",
+                                 "payload": {"usage": {"total_tokens": 1}}}) + "\n")
+        with self.assertRaises(RuntimeError):
+            codex.load(rollout)
+
+    def test_codex_turn_without_a_typed_prompt_is_still_measured(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src = glob_one(os.path.join(FIX, "codex", "**", "*.jsonl"))
+        with open(src) as fh:
+            lines = fh.read().splitlines()
+        user_msgs = [k for k, l in enumerate(lines) if '"UserMessage"' in l]
+        del lines[user_msgs[-1]]           # turn 3 now has no typed prompt
+        dst = os.path.join(tmp, os.path.basename(src))
+        with open(dst, "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+        m = codex.measure(dst)
+        self.assertEqual(m["rounds"], 6)
+        self.assertEqual(m["tokens"], 118495)
+
     def test_short_ids_tell_sessions_apart(self):
         self.assertGreater(opencode.SHORT_ID, len("ses_"))
         self.assertGreater(codex.SHORT_ID, 8)
@@ -204,6 +267,11 @@ class CommandLine(unittest.TestCase):
         self.assertIn("found 1 usable past request", proc.stderr)
 
 
+def types_ns(fn):
+    import types
+    return types.SimpleNamespace(fn=fn)
+
+
 class SessionChoice(unittest.TestCase):
     """`actual` run late, after later tasks opened newer sessions."""
 
@@ -262,6 +330,31 @@ class SessionChoice(unittest.TestCase):
         # estimate recorded by hand at 1900 (no session working then): the
         # session starting soonest after it, not the newest one.
         self.assertEqual(self.pick(1900), "s2000")
+
+    def test_the_closest_activity_wins_over_a_neighbour(self):
+        from adapters.common import Trace
+        # "y" ran the record command 5 s before the estimate and worked after
+        # it; newer "z" ended a turn 3 minutes before and got a later prompt.
+        y = Trace("sY", "fake")
+        y.events = [(9000, "human"), (9995, "agent"), (10060, "agent"), (10120, "agent")]
+        y.prompts, y.rounds = [(9000, "x" * 40)], [9995, 10060]
+        z = Trace("sZ", "fake")
+        z.events = [(9700, "human"), (9820, "agent"), (10500, "human"), (10560, "agent")]
+        z.prompts, z.rounds = [(9700, "x" * 40), (10500, "x" * 40)], [9820, 10560]
+        self.sessions = {"z": z, "y": y}
+        self.assertEqual(self.pick(10000), "sY")
+
+    def test_an_unreadable_session_is_skipped_not_fatal(self):
+        good = self.sessions["a"]
+        broken = types_ns(lambda *a, **k: (_ for _ in ()).throw(RuntimeError("format not recognised")))
+        fake = self.reckon.ADAPTERS["fake"]
+        measure = fake.measure
+        fake.measure = lambda p, **kw: broken.fn() if p == "c" else measure(p, **kw)
+        self.addCleanup(setattr, fake, "measure", measure)
+        self.reckon.UNREADABLE.clear()
+        self.assertEqual(self.pick(1001), "s1000")
+        self.assertEqual(len(self.reckon.UNREADABLE), 1)
+        self.assertIs(self.sessions["a"], good)
 
 
 if __name__ == "__main__":
