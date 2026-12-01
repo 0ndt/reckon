@@ -288,6 +288,12 @@ level x1.06 (Sonnet) and x1.03 (Haiku) against the first drift session,
 inside the same-text range (x0.98-1.06 and x0.95-1.06); cold MdAPE 63% and
 77%, P90 coverage 97% and 96%. The text change did not move the level.
 
+The 0.6.0 text (compatibility line and the measurement step now name
+OpenCode and Codex CLI) was checked with one more session on 1 Dec 19:12:
+guess level x0.99 (Sonnet, inside x0.98-1.06) and x0.91 (Haiku, just under
+x0.95-1.06; same median guess, 25 minutes); cold MdAPE 59% and 76%, P90
+coverage 95% and 96%, inside the drift-study ranges. No change to the prior.
+
 **Learning curve.** Each of the 20 sessions was replayed as a user starting
 with an empty history at every request of the time-ordered test set (169-170
 start points per session); at position k the k earlier requests are history. The 0.4.1
