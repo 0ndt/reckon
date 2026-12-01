@@ -382,6 +382,10 @@ MIT. Version 0.5.0.
 - Contract tests on scrubbed real sessions (timings kept, text removed).
 - Sessions are matched by each agent's own id (`--session <prefix>`);
   OpenCode and Codex ids keep more characters in history so they stay unique.
+- `actual` run late, after newer sessions exist, measures the session the
+  estimate was made in (or the first one after it), not the newest one.
+- `replay.py` says when requests were left out because they ended less than
+  10 minutes ago.
 
 **0.5.0** (drift study and early calibration)
 

@@ -143,6 +143,11 @@ def compute(trace, since=None, turns=0):
             result.setdefault(k, v)
     result.update(trace.extra)
     result["first_prompt"] = first_prompt
+    if since is not None:
+        # Lets the caller prefer the session the estimate was made in over a
+        # later one that merely started after it.
+        result["estimate_before_session"] = since < humans[0]
+        result["window_from"] = t_from
     return result
 
 

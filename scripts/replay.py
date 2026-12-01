@@ -55,6 +55,7 @@ MIN_AGENT_MIN = 0.3
 TEXT_LIMIT = 600
 CONTEXT_LIMIT = 300
 ACTIVE_S = 600          # a request whose session changed this recently may still be running
+RECENT_SKIPPED = 0
 
 INSTRUCTIONS = """You are replaying the reckon skill above on requests that were already done.
 For each request below, do step 1 of Quick mode only: your gut guess of how many
@@ -87,6 +88,8 @@ def select(project, n, any_project=False, agent="claude-code"):
     paths = ad.list_sessions(None if any_project else project)
     picked, seen = [], set()
     now = time.time()
+    global RECENT_SKIPPED
+    RECENT_SKIPPED = 0
     for path in paths:
         sid = ad.session_name(path)
         candidates = []
@@ -98,6 +101,7 @@ def select(project, n, any_project=False, agent="claude-code"):
                 continue
             seen.add(key)
             if p["last"] and now - p["last_event"] < ACTIVE_S:   # may still be running
+                RECENT_SKIPPED += 1
                 continue
             if p["rounds"] < MIN_ROUNDS or len(p["text"]) < MIN_PROMPT_CHARS or p["text"].startswith("/"):
                 continue
@@ -344,6 +348,8 @@ def main(argv=None):
     reqs = select(project, args.n, args.any_project, args.agent)
     if len(reqs) < 3:
         sys.exit(f"found {len(reqs)} usable past requests in {project or 'any project'}; need at least 3. " +
+                 (f"{RECENT_SKIPPED} more ended less than {ACTIVE_S // 60} minutes ago and may still be running; "
+                  "try again later. " if RECENT_SKIPPED else "") +
                  ("Try --any-project, or another --project." if not args.any_project else "Try another --agent."))
     if args.list:
         for r in reqs:
