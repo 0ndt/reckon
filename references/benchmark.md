@@ -282,6 +282,12 @@ to 0.3.1). The 1.19x morning-to-afternoon gap seen for Sonnet on 25 Nov
 with the 0.3.0 text did not recur. No session had cold P90 coverage under
 90%, so the cold spread stays.
 
+The 0.5.0 text (changed wording in the report step and the by-hand
+section only) was checked with one more session on 1 Dec 10:23: guess
+level x1.06 (Sonnet) and x1.03 (Haiku) against the first drift session,
+inside the same-text range (x0.98-1.06 and x0.95-1.06); cold MdAPE 63% and
+77%, P90 coverage 97% and 96%. The text change did not move the level.
+
 **Learning curve.** Each of the 20 sessions was replayed as a user starting
 with an empty history at every request of the time-ordered test set (169-170
 start points per session); at position k the k earlier requests are history. The 0.4.1
