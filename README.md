@@ -19,6 +19,7 @@ Code:
 python3 <skill-dir>/scripts/replay.py            # 12 recent requests, one model call
 python3 <skill-dir>/scripts/replay.py --list     # only show which requests it would use
 python3 <skill-dir>/scripts/replay.py --agent opencode   # or --agent codex: replay those sessions
+python3 <skill-dir>/scripts/replay.py --estimator codex  # guesses from Codex CLI (or opencode) instead of claude
 ```
 
 It picks your 12 most recent finished requests from the local transcripts,
@@ -348,10 +349,22 @@ python3 <skill-dir>/scripts/reckon.py record --title "Notification preferences" 
 python3 <skill-dir>/scripts/reckon.py backfill --limit 200   # seed measured speed from past sessions (5+ rounds each)
 python3 <skill-dir>/scripts/reckon.py backtest file.jsonl    # leave-one-out check
 python3 <skill-dir>/scripts/replay.py                       # try reckon on your own past requests (see the top)
+python3 <skill-dir>/scripts/report.py                       # how your recorded estimates did, by agent and model
+python3 <skill-dir>/scripts/report.py --by type,repo,branch --compare --html report.html
 ```
 
-`replay.py` is a demonstration, not part of the skill: SKILL.md never
-loads it and agents do not need it.
+`replay.py` and `report.py` are companion tools, not part of the skill:
+SKILL.md never loads them and agents do not need them.
+
+`report.py` reads the finished items in `history.jsonl` and shows, overall
+and per group (agent, model, provider, type, repo, branch, skill version,
+method or month): n, the median actual, the error of the P50 with a 95%
+bootstrap interval, actual / P50, and the share at or below the P50 and P90
+(aim: about 50% and 90%), plus the work's tokens and dollars when the
+agent's log has them. Groups under 5 items are listed but not scored.
+Agents get different work, so `--compare` puts agents side by side only
+inside one task type. `--by branch` groups the requests of one branch,
+which is the closest thing to "one task" until tasks are tracked as such.
 
 Tests: `python3 -m unittest discover -s tests` from the skill folder
 (synthetic data only).
@@ -374,9 +387,23 @@ them, AgentTime, is secondhand with no primary source linked.
 
 ## License
 
-MIT. Version 0.6.0.
+MIT. Version 0.7.0.
 
 ## Changelog
+
+**0.7.0** (reports)
+
+- `scripts/report.py`: how recorded estimates compared with what happened,
+  overall and by agent, model, provider, type, repo, branch, skill version,
+  method or month, with n and 95% intervals; `--compare` for agents side by
+  side inside one task type; `--html` for a static page; `--json`.
+- `actual` also stores provider, branch, tokens and dollars when the
+  agent's log has them, so reports can show the cost of the work.
+- `replay.py --estimator opencode|codex`: get the guesses from another
+  agent CLI (in an empty temporary folder; tokens and dollars read back from
+  that call's own session log).
+- The estimating method and SKILL.md text are unchanged from 0.6.0 (only
+  the version number), so the sealed test of 0.6.0 still applies.
 
 **0.6.0** (OpenCode and Codex CLI measured for real)
 
