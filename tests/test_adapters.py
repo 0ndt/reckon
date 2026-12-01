@@ -166,5 +166,44 @@ class CommandLine(unittest.TestCase):
         self.assertIn("found 1 usable past request", proc.stderr)
 
 
+class SessionChoice(unittest.TestCase):
+    """`actual` run late, after later tasks opened newer sessions."""
+
+    def setUp(self):
+        import types
+        from adapters.common import Trace, compute
+        import reckon
+        self.reckon = reckon
+
+        def trace(start, minutes):
+            t = Trace(f"s{start}", "fake")
+            t.events = [(start, "human")] + [(start + 60 * k, "agent") for k in range(1, minutes + 1)]
+            t.prompts, t.rounds = [(start, "x" * 40)], [start + 60]
+            return t
+        # newest first, like every adapter's list_sessions
+        self.sessions = {"c": trace(3000, 2), "b": trace(2000, 4), "a": trace(1000, 3)}
+        fake = types.SimpleNamespace(
+            NAME="fake", SHORT_ID=8, list_sessions=lambda _f: list(self.sessions),
+            session_name=lambda p: p,
+            measure=lambda p, since=None, turns=0: compute(self.sessions[p], since=since, turns=turns))
+        self.addCleanup(setattr, reckon, "ADAPTERS", reckon.ADAPTERS)
+        reckon.ADAPTERS = dict(reckon.ADAPTERS, fake=fake)
+
+    def pick(self, ts):
+        import types
+        args = types.SimpleNamespace(agent="fake", whole_session=False, turns=0, session=None, any_project=True)
+        from datetime import datetime, timezone
+        iso = datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        m, _since = self.reckon._measure_for(args, {"ts": iso})
+        return m["session_id"]
+
+    def test_the_session_holding_the_estimate_wins_over_newer_ones(self):
+        self.assertEqual(self.pick(1001), "s1000")
+        self.assertEqual(self.pick(2001), "s2000")
+
+    def test_work_moved_to_a_new_session_takes_the_first_one_after(self):
+        self.assertEqual(self.pick(1900), "s2000")
+
+
 if __name__ == "__main__":
     unittest.main()

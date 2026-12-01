@@ -947,13 +947,21 @@ def _measure_for(args, item):
     sessions = ad.list_sessions(None if args.any_project else root)
     if args.session and args.session != "latest":
         sessions = [p for p in sessions if _session_name(ad, p).startswith(args.session)]
+    later = []
     for p in sessions:
         m = ad.measure(p, since=since, turns=args.turns) if since is not None else ad.measure(p)
         if not m or not (args.any_project or _in_project(m, root)):
             continue
         if since is not None and not m["rounds"]:
             continue    # no agent work after the estimate in this session
+        if since is not None and m.get("estimate_before_session"):
+            later.append(m)     # began after the estimate; used only if no session holds it
+            continue
         return m, since
+    if later:
+        # The work moved to a new session: the first one after the estimate,
+        # not the newest (the newest may be a later task's).
+        return min(later, key=lambda m: m["window_from"]), since
     if since is not None:
         sys.exit("no agent work found after the time this estimate was recorded "
                  f"({item['ts']}) in the matching session(s). Run `sessions` to pick another one, "
