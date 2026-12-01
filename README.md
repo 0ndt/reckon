@@ -130,7 +130,7 @@ Method: guess cold · Confidence: LOW · Split proposed: 3 pieces · Top risk: p
    measured ratio fixes most of the error. Cold start uses 0.09 and 0.45:
    a provisional prior from one team and two Claude models that can be
    off by up to 1.7x, blended with your first 1-7 tasks and replaced by
-   your own history after 8. A
+   your own history from the 8th. A
    backlog is the same thing N times: one guess per item, recorded in one
    `record --batch` call.
 2. **Full mode when structure matters:** a quick P90 over 2 hours; a
@@ -373,9 +373,11 @@ MIT. Version 0.5.0.
   unchanged until 8. Method `guess early`, confidence LOW, and `record`
   prints a `basis` to quote ("early calibration on 3 past tasks, low
   confidence"). From 8 items nothing changes. On the drift-study learning
-  curve it lowered the median error at 1-7 items in every scenario, most
-  for a user 3x faster than the prior (174% instead of 347% at 1-3
-  items); chosen on the Haiku runs, confirmed on the Sonnet runs.
+  curve it lowered the median error at 1-7 items clearly for this team
+  (65% instead of 72% at 1-3 items) and for a user 3x faster than the
+  prior (174% instead of 347%); for slower or more variable users the
+  error gain is within noise and the gain is P90 coverage. Checked on the
+  Sonnet runs after comparing variants on the Haiku runs.
 - An early-calibrated guess never changes a calibrated rounds estimate.
 - Drift study: ten sessions over six days with the frozen 0.4.1 text moved
   the guess level by at most 1.08x (Sonnet) and 1.11x (Haiku); cold P90

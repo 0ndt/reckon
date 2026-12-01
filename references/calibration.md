@@ -88,7 +88,9 @@ hand, keep the cold values until 8 items instead. On the drift-study
 learning curve (benchmark.md, "0.5.0") early calibration lowered the
 median error at 1-7 items in every scenario tried, most for a user whose
 speed differs from the cold values (a 3x faster user: 174% instead of
-347% at 1-3 items). From 8 items the numbers are the same as before.
+347% at 1-3 items). From 8 items the numbers are the same as before, so
+there is still a step at the 8th item, smaller than the old jump from the
+cold values.
 
 With this skill loaded, agents guessed about 11x their measured
 minutes. The values are provisional, from one team's history on one

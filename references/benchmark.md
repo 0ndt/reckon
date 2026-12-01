@@ -261,8 +261,9 @@ only changes the cold prior.
 - **Upgrades:** a text change moved Haiku's guesses 1.6x. Ratios already
   in a history were measured with the older text and carry over
   imperfectly until the window turns over.
-- **Not yet measured:** session-to-session variation with several runs on
-  different days, which is the missing number in all of the above.
+- **Session-to-session variation** with the same text was measured in
+  0.5.0 (ten sessions over six days): at most 1.08x (Sonnet) and 1.11x
+  (Haiku), see "0.5.0".
 
 ## 0.5.0: drift study and early calibration
 
@@ -282,8 +283,8 @@ with the 0.3.0 text did not recur. No session had cold P90 coverage under
 90%, so the cold spread stays.
 
 **Learning curve.** Each of the 20 sessions was replayed as a user starting
-with an empty history at every request of the time-ordered test set (170
-start points); at position k the k earlier requests are history. The 0.4.1
+with an empty history at every request of the time-ordered test set (169-170
+start points per session); at position k the k earlier requests are history. The 0.4.1
 baseline runs the real 0.4.1 code. Other users: actuals x1/3 (3x faster),
 x3 (3x slower), and "wide" (log ratios stretched 1.5x around their
 median). Variants were compared on the 10 Haiku sessions and the chosen
@@ -304,24 +305,48 @@ coverage over sessions:
 | wide | 0.4.1 | 88 / 61 / 90 | 88 / 61 / 90 | 89 / 62 / 90 | unchanged |
 | wide | 0.5.0 | same | 83 / 58 / 91 | 82 / 56 / 89 | same as 0.4.1 |
 
-Sessions where 0.5.0 had a higher median error than 0.4.1 at 1-7 items:
-at most 5 of 20 (x3, k = 1-3); none at x1/3.
+The gain at 1-7 items is clear at x1 and x1/3. A block bootstrap over
+start points (Fable's audit) put the change in median error at -10 to -4
+points (x1, k = 1-3), -13 to -6 (x1, k = 4-7) and -201 to -146 (x1/3,
+k = 1-3). At x3 and wide it is a few points and within noise (x3: -6 to 0
+and -9 to +3), with 5 of 20 sessions worse at x3, k = 1-3; the real gain
+there is P90 coverage (88% against 83%) and a less biased P50.
 
-Rejected variants (same data): blending from the first item onward with
-no switch at 8 (the first 0.5.0 draft) was 1-2 points worse at x1 and 9-13
-points worse at x1/3 from 8 items on, in every x1/3 session; shrinking the
-prior weight after 8 items did not fix x1/3; a prior worth 2 items learned
-faster at x1/3 (139% at k = 1-3 on Haiku) but was worse at x3.
+Variants tried (same data):
+- Blending from the first item on with no switch at 8 (the first 0.5.0
+  draft): from 8 items 1-2 points worse at x1 and 9-13 points worse at
+  x1/3 in every x1/3 session, but 5 points better at x3 (55% against 60%
+  at k = 8-15). Shrinking the prior weight after 8 items did not fix x1/3.
+- A prior worth 2 items instead of 4 was better on the Haiku sessions at
+  x1 (68 / 64 against 71 / 66 at k = 1-3 / 4-7), x1/3 (139 / 78 against
+  211 / 109) and wide (85 / 83 against 88 / 85), and slightly worse at x3
+  (59 / 59 against 58 / 57). 4 was kept as the more conservative choice:
+  it was set before the study (roadmap) and leans less on one or two
+  items; 2 is the candidate for a later release once more than one team's
+  data exists.
+- Clamping each log ratio to within ln 30 of the prior centre costs about
+  1 point at x1/3 (174% against 173% pooled) and protects against one
+  mis-measured item.
+
+The switch at 8 is a step: going from 7 to 8 items the P50 factor moves
+by a median x1.22 at x1 (x1.74 at x1/3), the P90 factor shrinks, and P90
+coverage falls from 93% to 89% (x1); at x3 the median error rises from 56%
+at k = 7 to 63% at k = 8. It is not a regression against 0.4.1, which
+jumped from the cold values at the same point.
 
 Acceptance criteria set before the work: k = 0 and k >= 8 not worse (met:
-identical); k = 1-7 better (met pooled in all four user types, not in every
-session); P90 coverage 80-95% in every session (met from 8 items, 82-90%;
-not at 0-7 items, where the cold spread gives 95-100% for this team and
-its faster users and 79-91% for 3x slower users; that is the cold prior,
-unchanged in 0.5.0).
+identical); k = 1-7 better (clearly at x1 and x1/3; within noise at x3
+and wide); P90 coverage 80-95% in every session (from 8 items 82-90% per
+bucket, 81% at k = 10 where the 0.4.1 percentile rule changes, unchanged
+from 0.4.1; at 0-7 items not met: the cold spread gives 91-100% for this
+team and its faster users and 79-91% for 3x slower users; that is the
+cold prior, unchanged in 0.5.0).
 
 Limits: one team's 200 requests and two models; the cold prior was
-fitted after seeing this test set, which flatters the x1 rows; the scaled
+fitted after seeing this test set, which flatters the x1 rows; the Haiku
+and Sonnet sessions share the same 200 requests, so the hold-out is a
+different model's guesses, not different work, and w = 4 was first tried
+on all 20 sessions; the scaled
 users differ only in level or spread, not in drift within their history
 or a change of model; the 20 sessions share the same actuals and nearly
 the same guesses, so they are not 20 independent samples.

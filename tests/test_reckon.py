@@ -705,6 +705,14 @@ class EarlyCalibration(Case):
                          (round(mod.quantile(ratios, 0.5), 4), round(mod.quantile(ratios, 0.9), 4)))
         self.assertNotIn("prior_weight", cal["guess"])
 
+    def test_basis_keeps_a_low_confidence(self):
+        self.write_history(self.guesses([0.1] * 8))                    # too uniform: LOW with a note
+        out, _ = self.json_cli("record", "--title", "Uniform", "--type", "bugfix", "--guess-min", 10)
+        self.assertEqual((out["confidence"], out["basis"]), ("LOW", "calibrated on 8 past tasks, low confidence"))
+        other, _ = self.json_cli("record", "--title", "Other agent", "--type", "bugfix", "--guess-min", 10,
+                                 "--agent", "x", "--confidence", "LOW")
+        self.assertTrue(other["basis"].endswith("low confidence"))
+
     def test_early_guess_does_not_change_a_calibrated_rounds_estimate(self):
         rounds_items = [measured_item(n, 2.0 + 0.1 * (n % 3), 10) for n in range(12)]
         self.write_history(rounds_items)

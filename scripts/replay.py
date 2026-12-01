@@ -292,13 +292,14 @@ def report(rows, cost, project, hide_text=False):
     raw = summary(rows, lambda r: (r["guess"], None))
     cold = summary(rows, lambda r: r["cold"])
     calibrated = n >= 2 and all(r["cal_used"] in ("guess calibrated", "guess early") for r in rows)
+    cal_label = "reckon, calibrated" if n - 1 >= reckon.MIN_ALL_ITEMS else "reckon, early calibration"
     cal = summary(rows, lambda r: r["cal"]) if calibrated else None
     work_min = sum(r["agent_min"] for r in rows)
     work_tok = sum(r["work_tokens"] for r in rows)
     lines = [f"# reckon replay: {n} past requests", "",
              f"Project: {project or 'all projects'}. Made {datetime.now().isoformat(timespec='minutes')}.",
              "Minutes are agent minutes (the agent's working time, waits excluded).", "",
-             "| # | Request | Actual | Agent's raw answer | reckon, cold start (P50-P90) | reckon, calibrated (P50-P90) |",
+             "| # | Request | Actual | Agent's raw answer | reckon, cold start (P50-P90) | " + cal_label + " (P50-P90) |",
              "|---|---|---|---|---|---|"]
     for r in rows:
         mark = lambda p: "✓" if r["agent_min"] <= p[1] else "✗"
@@ -312,9 +313,9 @@ def report(rows, cost, project, hide_text=False):
               f"{raw['at_or_below_p50_pct']}% | n/a |",
               f"| reckon, cold start | {cold['median_error_pct']}% | {cold['actual_over_p50']} | "
               f"{cold['at_or_below_p50_pct']}% | {cold['at_or_below_p90_pct']}% |",
-              (f"| reckon, calibrated | {cal['median_error_pct']}% | {cal['actual_over_p50']} | "
+              (f"| {cal_label} | {cal['median_error_pct']}% | {cal['actual_over_p50']} | "
                f"{cal['at_or_below_p50_pct']}% | {cal['at_or_below_p90_pct']}% |" if cal else
-               "| reckon, calibrated | n/a | | | |"), ""]
+               f"| {cal_label} | n/a: needs at least 2 requests | | | |"), ""]
     lines += ["**Cost of estimating** (" + cost.get("model", "?") + "):", ""]
     sec, tok, usd = cost.get("seconds"), cost.get("tokens"), cost.get("usd")
     lines.append("| | Total | Per request | Share of the work it sized |")

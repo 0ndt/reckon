@@ -508,8 +508,15 @@ def confidence_of(method, cal):
     return cal.get("confidence", "LOW"), None
 
 
-def basis_of(method, cal):
+def basis_of(method, cal, confidence=None):
     """The words to put after the range when reporting it (output-template.md)."""
+    text = _basis(method, cal)
+    if text and confidence == "LOW" and "low confidence" not in text:
+        text += ", low confidence"
+    return text
+
+
+def _basis(method, cal):
     g_n = (cal.get("guess") or {}).get("n", 0)
     tasks = lambda n: f"{n} past task" + ("" if n == 1 else "s")
     if method in ("guess cold", "rounds cold"):
@@ -815,7 +822,7 @@ def build_item(spec, cal, taken, where=""):
         # the guess level moves with the skill text; keep which text made it
         item["skill_version"] = version
     shown = {"id": item_id, "a_p50": a_p50, "a_p90": a_p90, "method": method, "confidence": confidence}
-    basis = basis_of(method, cal)
+    basis = basis_of(method, cal, confidence)
     if basis:
         shown["basis"] = basis
     if b_min:
@@ -1041,7 +1048,7 @@ def cmd_calibrate(args):
     if args.rounds or args.guess:
         (cal["a_p50"], cal["a_p90"]), cal["used"] = combine(args.rounds, args.guess, cal)
         cal["used_confidence"], note = confidence_of(cal["used"], cal)
-        cal["basis"] = basis_of(cal["used"], cal)
+        cal["basis"] = basis_of(cal["used"], cal, cal["used_confidence"])
         if note:
             cal["note"] = note
     print(json.dumps(cal, indent=2))

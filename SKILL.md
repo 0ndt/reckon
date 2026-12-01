@@ -78,7 +78,7 @@ comes out over 2 hours.
 2. **Rescale and record.**
    `python3 <skill-dir>/scripts/reckon.py record --title "<short title>"
    --type <type> --guess-min <N> --model <model-id>` prints an `id`,
-   `a_p50`, `a_p90` and `confidence`, and stores the estimate with its
+   `a_p50`, `a_p90`, `confidence` and `basis`, and stores the estimate with its
    time. Keep the `id` for step 5. Do not call other tools after
    `record` in the same turn unless they are the work itself.
    - Types: bugfix, feature, refactor, migration, ui, integration, infra,
@@ -90,9 +90,9 @@ comes out over 2 hours.
      when the script prints it.
 3. **Report** only the rescaled range, in one or two lines: "About 2-9
    minutes of agent time (P50-P90, cold start, low confidence)." or
-   "... (calibrated on 23 past tasks)": use the `basis` that `record`
-   prints. Add "Needs about 5 minutes of your
-   review" or a wait only when the task cannot finish without it.
+   "... (calibrated on 23 past tasks)"; put the printed `basis` in the
+   brackets. Add "Needs about 5 minutes of your review" or a wait only
+   when the task cannot finish without it.
 4. **If P90 is over 2 hours**, switch to full mode for this task.
 5. **Record the actual** as the last tool call of the turn that did the
    work: `python3 <skill-dir>/scripts/reckon.py actual <id>`. It measures
