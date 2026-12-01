@@ -30,7 +30,7 @@ CASES = {
     "opencode": ({"RECKON_OPENCODE_DB": os.path.join(FIX, "opencode.db")},
                  {"rounds": 19, "agent_min": 9.3, "prompts": 1, "model": "glm-5.3", "provider": "example-gateway"}),
     "codex": ({"CODEX_HOME": os.path.join(FIX, "codex")},
-              {"rounds": 3, "agent_min": 0.2, "prompts": 1, "model": "gpt-5.6-luna", "provider": "example-gateway"}),
+              {"rounds": 6, "agent_min": 0.8, "prompts": 3, "model": "gpt-5.6-luna", "provider": "example-gateway"}),
 }
 
 
@@ -100,6 +100,44 @@ class Contract(unittest.TestCase):
                 self.assertEqual(len(ad.list_sessions("/tmp/fixture-project")), 1)
                 self.assertEqual(ad.list_sessions("/tmp/fixture-project-2"), [])
                 self.assertEqual(ad.list_sessions("/somewhere/else"), [])
+
+    def test_codex_pause_between_turns_is_not_agent_time(self):
+        # Fixture: three `codex exec` turns with 1.5 and 0.4 minute pauses.
+        with Env(CASES["codex"][0]):
+            path = codex.list_sessions(None)[0]
+            whole = codex.measure(path)
+            self.assertEqual(whole["human_turns"], 2)
+            self.assertEqual(whole["human_gap_min"], 2.0)
+            self.assertEqual(whole["agent_min"], 0.8)
+            first = codex.requests(path)[0]
+            one = codex.measure(path, since=first["ts"] + 0.001)
+            self.assertEqual((one["rounds"], one["agent_min"]), (3, 0.4))
+
+    def test_codex_skips_threads_it_did_not_start_for_the_person(self):
+        self.assertTrue(codex._user_thread({"thread_source": "user", "source": "exec"}))
+        self.assertTrue(codex._user_thread({"source": "cli"}))
+        self.assertFalse(codex._user_thread({"thread_source": "subagent"}))
+        self.assertFalse(codex._user_thread({"source": {"subagent": {"parent": "x"}}}))
+
+    def test_codex_reads_timestamps_python_39_rejects(self):
+        self.assertAlmostEqual(codex._ts("2026-12-01T12:00:00.1Z"), codex._ts("2026-12-01T12:00:00.100Z"))
+        self.assertIsNotNone(codex._ts("2026-12-01T12:00:00.1234567Z"))
+
+    def test_fixtures_hold_no_paths_but_the_fixture_folder(self):
+        import glob
+        import re
+        import sqlite3
+        text = ""
+        for f in glob.glob(os.path.join(FIX, "codex", "**", "*.jsonl"), recursive=True):
+            with open(f) as fh:
+                text += fh.read()
+        con = sqlite3.connect(os.path.join(FIX, "opencode.db"))
+        for table in ("session_v2", "session_message"):
+            for row in con.execute(f"select * from {table}"):
+                text += " ".join(map(str, row))
+        con.close()
+        paths = set(re.findall(r"[\w.~-]*/[\w./~-]+", text))
+        self.assertLessEqual(paths, {"/tmp/fixture-project", "///tmp/fixture-project"}, paths)
 
     def test_short_ids_tell_sessions_apart(self):
         self.assertGreater(opencode.SHORT_ID, len("ses_"))
@@ -175,13 +213,21 @@ class SessionChoice(unittest.TestCase):
         import reckon
         self.reckon = reckon
 
-        def trace(start, minutes):
-            t = Trace(f"s{start}", "fake")
-            t.events = [(start, "human")] + [(start + 60 * k, "agent") for k in range(1, minutes + 1)]
-            t.prompts, t.rounds = [(start, "x" * 40)], [start + 60]
+        def trace(name, prompts, work):
+            """prompts: human times; work: (start, minutes) blocks of agent events every 60 s."""
+            t = Trace(name, "fake")
+            t.events = [(h, "human") for h in prompts]
+            for start, minutes in work:
+                t.events += [(start + 60 * k, "agent") for k in range(1, minutes + 1)]
+                t.rounds.append(start + 60)
+            t.prompts = [(h, "x" * 40) for h in prompts]
             return t
         # newest first, like every adapter's list_sessions
-        self.sessions = {"c": trace(3000, 2), "b": trace(2000, 4), "a": trace(1000, 3)}
+        self.sessions = {
+            "c": trace("s3000", [3000], [(3000, 2)]),
+            "b": trace("s2000", [2000], [(2000, 4)]),
+            "a": trace("s1000", [1000], [(1000, 3)]),
+        }
         fake = types.SimpleNamespace(
             NAME="fake", SHORT_ID=8, list_sessions=lambda _f: list(self.sessions),
             session_name=lambda p: p,
@@ -202,6 +248,19 @@ class SessionChoice(unittest.TestCase):
         self.assertEqual(self.pick(2001), "s2000")
 
     def test_work_moved_to_a_new_session_takes_the_first_one_after(self):
+        self.assertEqual(self.pick(1900), "s2000")
+
+    def test_an_unrelated_long_session_does_not_win(self):
+        from adapters.common import Trace
+        # "x" is newest and had a turn days before the estimate and one after it;
+        # the estimate (at 1001) was made in "a", which did the work.
+        x = Trace("sX", "fake")
+        x.events = [(-90000, "human"), (-89940, "agent"), (5000, "human"), (5060, "agent"), (5120, "agent")]
+        x.prompts, x.rounds = [(-90000, "x" * 40), (5000, "x" * 40)], [-89940, 5060]
+        self.sessions = dict({"x": x}, **self.sessions)
+        self.assertEqual(self.pick(1001), "s1000")
+        # estimate recorded by hand at 1900 (no session working then): the
+        # session starting soonest after it, not the newest one.
         self.assertEqual(self.pick(1900), "s2000")
 
 

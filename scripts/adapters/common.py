@@ -11,6 +11,7 @@ from datetime import datetime
 
 WAIT_THRESHOLD_S = 120
 IDLE_THRESHOLD_S = 600
+ESTIMATE_NEAR_S = 300   # agent activity this close before an estimate means it was made there
 
 
 class Trace:
@@ -144,9 +145,11 @@ def compute(trace, since=None, turns=0):
     result.update(trace.extra)
     result["first_prompt"] = first_prompt
     if since is not None:
-        # Lets the caller prefer the session the estimate was made in over a
-        # later one that merely started after it.
-        result["estimate_before_session"] = since < humans[0]
+        # Lets the caller tell the session the estimate was made in (the
+        # agent was working there right then: it ran the record command)
+        # from sessions that merely have older or newer turns.
+        result["estimate_in_session"] = any(
+            since - ESTIMATE_NEAR_S <= ts <= since + 60 for ts, who in events if who == "agent")
         result["window_from"] = t_from
     return result
 

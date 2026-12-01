@@ -8,25 +8,36 @@ text anywhere.
 
 Mapping onto the common definitions (adapters/common.py):
   human prompt  an `event_msg` item_completed whose item is a UserMessage
-                (what the person typed; injected instructions are separate
-                developer/user `response_item` messages and are not counted)
-  agent event   every other record's timestamp
-  round         one model response that called a tool: a `response_item` of
-                type custom_tool_call, function_call or local_shell_call,
-                counted once per response id. In "code mode" (0.17x) the
-                model has a single `exec` tool and one call may run several
-                commands; those commands are not separate rounds.
+                (what the person typed), timed at the turn's `task_started`.
+                The records Codex writes between `task_started` and that
+                UserMessage (injected instructions, turn context) belong to
+                the prompt, not to agent work, and are skipped
+  agent event   a record the agent produced (model output, tool calls and
+                results, token usage, task_complete); settings and
+                world-state records are not agent events
+  round         one model response that called at least one tool (a
+                `response_item` of type custom_tool_call, function_call or
+                local_shell_call). A response ends at its token_usage_record,
+                so parallel calls in one response are one round. In "code
+                mode" (0.17x) the model has a single `exec` tool and one call
+                may run several commands; those are not separate rounds.
   wait          a CommandExecution item that ran longer than WAIT_THRESHOLD_S
   model         turn_context.model; provider session_meta.model_provider
   tokens        token_usage_record.usage.total_tokens per model response
                 (no dollar cost in the log)
 
-Tested against Codex CLI 0.172.0.
+Only threads the person started are listed (session_meta.thread_source
+"user" or absent); subagent threads show in the parent as time it waited.
+A rollout whose prompts cannot be recognised raises RuntimeError instead of
+being measured wrong.
+
+Tested against Codex CLI 0.172.0 (single and multi-turn `codex exec`).
 """
 
 import glob
 import json
 import os
+import re
 from datetime import datetime
 
 from .common import WAIT_THRESHOLD_S, Trace, compute
@@ -44,8 +55,13 @@ def root():
 def _ts(value):
     if not value:
         return None
+    value = value.replace("Z", "+00:00")
+    # Python 3.9 only accepts 3 or 6 fraction digits: pad or cut to 6.
+    m = re.match(r"^(.*T\d\d:\d\d:\d\d)\.(\d+)(.*)$", value)
+    if m:
+        value = f"{m.group(1)}.{(m.group(2) + '000000')[:6]}{m.group(3)}"
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        return datetime.fromisoformat(value).timestamp()
     except ValueError:
         return None
 
@@ -76,16 +92,26 @@ def _inside(directory, project):
         return False
 
 
+def _user_thread(meta):
+    """False for threads another thread started (subagents, reviews)."""
+    source = meta.get("thread_source")
+    if source not in (None, "user"):
+        return False
+    return "subagent" not in json.dumps(meta.get("source") or "")
+
+
 def list_sessions(project_filter=None):
-    """Rollout files, newest first; only sessions started inside the project."""
+    """Rollout files of the person's own threads, newest first; only sessions
+    started inside the project when a filter is given."""
     paths = glob.glob(os.path.join(root(), "sessions", "*", "*", "*", "rollout-*.jsonl"))
     paths.sort(key=os.path.getmtime, reverse=True)
-    if not project_filter:
-        return paths
     keep = []
     for p in paths:
-        cwd = _meta(p).get("cwd")
-        if cwd and _inside(cwd, project_filter):
+        meta = _meta(p)
+        if not _user_thread(meta):
+            continue
+        cwd = meta.get("cwd")
+        if not project_filter or (cwd and _inside(cwd, project_filter)):
             keep.append(p)
     return keep
 
@@ -106,9 +132,24 @@ def _text(content):
     return "\n".join(parts).strip()
 
 
+def _agent_record(kind, p):
+    """True for records the agent produced while working. Settings, world
+    state and the instructions Codex injects around each prompt are not."""
+    if kind == "response_item":
+        return p.get("role") not in ("user", "developer", "system") and p.get("type") != "additional_tools"
+    if kind == "token_usage_record":
+        return True
+    if kind == "event_msg":
+        return p.get("type") not in ("thread_settings_applied", "task_started")
+    return False
+
+
 def load(path):
     trace = Trace(session_name(path), NAME)
-    rounds, model = {}, None
+    model = None
+    turn_start = None        # task_started seen, its UserMessage not yet
+    tool_at = None           # first tool call of the response in progress
+    user_items = 0           # role=user response items (to spot a format change)
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             try:
@@ -132,18 +173,30 @@ def load(path):
                 trace.cwd = p.get("cwd") or trace.cwd
                 continue
             item = p.get("item") or {}
+            if kind == "event_msg" and p.get("type") == "task_started":
+                turn_start = ts
+                continue
             if kind == "event_msg" and p.get("type") == "item_completed" and item.get("type") == "UserMessage":
-                at = (p.get("started_at_ms") or 0) / 1000.0 or ts
+                at = turn_start if turn_start is not None else ((p.get("started_at_ms") or 0) / 1000.0 or ts)
                 trace.events.append((at, "human"))
                 trace.prompts.append((at, _text(item.get("content"))))
+                turn_start = None
                 continue
+            if kind == "response_item" and p.get("role") == "user":
+                user_items += 1
+            if turn_start is not None or not _agent_record(kind, p):
+                continue     # set-up written around the prompt, not agent work
             trace.events.append((ts, "agent"))
             if kind == "response_item" and p.get("type") in TOOL_CALLS:
-                rounds.setdefault(p.get("id") or p.get("call_id") or ts, ts)
+                if tool_at is None:
+                    tool_at = ts
             elif kind == "token_usage_record":
                 usage = p.get("usage") or {}
                 trace.usage.append((ts, int(usage.get("total_tokens") or 0), None))
                 trace.models.append((ts, model))
+                if tool_at is not None:
+                    trace.rounds.append(tool_at)
+                    tool_at = None
             elif kind == "event_msg" and p.get("type") == "item_completed" and \
                     item.get("type") in ("CommandExecution", "FileChange"):
                 end = (p.get("completed_at_ms") or 0) / 1000.0
@@ -151,7 +204,11 @@ def load(path):
                 secs = (dur.get("secs") or 0) + (dur.get("nanos") or 0) / 1e9 if isinstance(dur, dict) else 0
                 if item.get("type") == "CommandExecution" and end and secs > WAIT_THRESHOLD_S:
                     trace.waits.append((end - secs, end))
-    trace.rounds = list(rounds.values())
+    if tool_at is not None:
+        trace.rounds.append(tool_at)       # log ended before the usage record
+    if user_items and not trace.prompts:
+        raise RuntimeError(f"{path}: Codex rollout format not recognised (user messages but no UserMessage "
+                           "items); this Codex version is not supported yet")
     return trace
 
 

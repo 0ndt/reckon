@@ -29,6 +29,7 @@ import math
 import os
 import re
 import subprocess
+import sqlite3
 import sys
 import time
 from datetime import date, datetime, timezone
@@ -947,21 +948,22 @@ def _measure_for(args, item):
     sessions = ad.list_sessions(None if args.any_project else root)
     if args.session and args.session != "latest":
         sessions = [p for p in sessions if _session_name(ad, p).startswith(args.session)]
-    later = []
+    found = []
     for p in sessions:
         m = ad.measure(p, since=since, turns=args.turns) if since is not None else ad.measure(p)
         if not m or not (args.any_project or _in_project(m, root)):
             continue
         if since is not None and not m["rounds"]:
             continue    # no agent work after the estimate in this session
-        if since is not None and m.get("estimate_before_session"):
-            later.append(m)     # began after the estimate; used only if no session holds it
-            continue
-        return m, since
-    if later:
-        # The work moved to a new session: the first one after the estimate,
-        # not the newest (the newest may be a later task's).
-        return min(later, key=lambda m: m["window_from"]), since
+        if since is None or m.get("estimate_in_session"):
+            return m, since     # newest matching session / the one the estimate was made in
+        found.append(m)
+    if found:
+        # The session the estimate was made in wins. Otherwise the work went
+        # on elsewhere: take the session whose measured part starts soonest
+        # after the estimate, not simply the newest (that may be a later
+        # task's) nor an unrelated session that happens to have older turns.
+        return min(found, key=lambda m: (not m.get("estimate_in_session"), m["window_from"] - since)), since
     if since is not None:
         sys.exit("no agent work found after the time this estimate was recorded "
                  f"({item['ts']}) in the matching session(s). Run `sessions` to pick another one, "
@@ -1230,4 +1232,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (RuntimeError, sqlite3.Error) as exc:   # an agent's log format reckon does not know
+        sys.exit(f"reckon: {exc}")

@@ -36,6 +36,7 @@ import math
 import os
 import shutil
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import time
@@ -100,12 +101,12 @@ def select(project, n, any_project=False, agent="claude-code"):
             if key in seen:          # the same request in a resumed or forked copy of a session
                 continue
             seen.add(key)
-            if p["last"] and now - p["last_event"] < ACTIVE_S:   # may still be running
-                RECENT_SKIPPED += 1
-                continue
             if p["rounds"] < MIN_ROUNDS or len(p["text"]) < MIN_PROMPT_CHARS or p["text"].startswith("/"):
                 continue
             if not any_project and p["cwd"] and not reckon._in_project({"cwd": p["cwd"]}, project):
+                continue
+            if p["last"] and now - p["last_event"] < ACTIVE_S:   # may still be running
+                RECENT_SKIPPED += 1
                 continue
             m = ad.measure(path, since=p["ts"])
             if not m or m["agent_min"] < MIN_AGENT_MIN:
@@ -380,4 +381,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (RuntimeError, sqlite3.Error) as exc:   # an agent's log format reckon does not know
+        sys.exit(f"reckon: {exc}")
